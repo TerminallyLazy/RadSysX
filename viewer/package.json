@@ -13,7 +13,7 @@
     "test:live": "node ./scripts/build-live.mjs --compile && node --test ./scripts/test-live.mjs ./scripts/test-evidence.mjs ./scripts/test-subscription.mjs ./scripts/test-exploration.mjs"
   },
   "dependencies": {
-    "@ohif/app": "3.13.4",
+    "@ohif/app": "3.13.18",
     "@radsysx/clinical-web": "file:../packages/clinical-web"
   },
   "devDependencies": {
