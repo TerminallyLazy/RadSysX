@@ -46,6 +46,7 @@
 
 ## Security regression suite
 
+- In deadline tests, advance the event-loop clock after the intended submissions reach the synthetic evaluator. Avoid wall-clock assumptions about durable filesystem writes.
 - `evidence_review/` owns synthetic network-isolated tests for immutable snapshots, original abstracts, bounded evaluators and private review artifacts. Fixtures clear provider credentials; live inference and qualified human labels are separate acceptance work.
 - `python3 -m pytest backend/tests/test_security_regressions.py` covers governed route exclusion, synthetic error privacy, streaming completion, artifact traversal/symlink rejection, worker failures, and DICOM/FHIR logging. It must not contact a real FHIR server or process live patient data.
 

@@ -90,17 +90,25 @@ def test_fatal_stops_queued_but_preserves_inflight(snapshot_factory,tmp_path):
     asyncio.run(scenario())
 
 
-def test_snapshot_deadline_dispatched_vs_queued(snapshot_factory,tmp_path):
+def test_snapshot_deadline_dispatched_vs_queued(snapshot_factory,tmp_path,monkeypatch):
     from backend.evidence_review.runner import evaluate_snapshot
     async def scenario():
-        async def never(): await asyncio.Event().wait()
+        async def never():
+            # Start the deadline race after both submission records are durable.
+            if adapter.active == limits.concurrency:
+                loop = asyncio.get_running_loop()
+                now = loop.time
+                monkeypatch.setattr(loop, "time", lambda: now() + limits.snapshot_seconds + 1)
+            await asyncio.Event().wait()
+
         adapter=ScriptedEvaluator([never,never])
-        limits=Limits(snapshot_seconds=.025,attempt_seconds=1)
+        limits=Limits(snapshot_seconds=5)
         snap=snapshot_factory(answer='First [s1]. Second [s1]. Third [s1].')
         with ArtifactStore.create(tmp_path/'private',run_id='deadline') as store:
             result=await evaluate_snapshot(snap,build_review_plan(snap,limits=limits),adapter=adapter,store=store,limits=limits,cancel=asyncio.Event())
             assert [a.status for a in result.assessments]==['failed','failed','skipped']
             assert all(a.reason=='snapshot_deadline' for a in result.assessments)
+            assert len(result.attempts) == adapter.max_active == 2
             assert all(a.outcome.submitted and a.outcome.usage is None for a in result.attempts)
     asyncio.run(scenario())
 
