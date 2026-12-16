@@ -3,7 +3,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { venvPython } from "../src/python.mjs";
+import { isDesktopPython, venvPython } from "../src/python.mjs";
 import { checkWorkspaceDependencies } from "./npm-environment.mjs";
 import { inspectAiDependencies } from "./ai-dependencies.mjs";
 
@@ -57,6 +57,10 @@ function checkPythonVenv() {
     return;
   }
 
+  if (!isDesktopPython(pythonPath)) {
+    fail("Desktop AI requires Python 3.12.", "Set RADSYSX_DESKTOP_PYTHON to a Python 3.12 virtual environment interpreter.");
+    return;
+  }
   const importCheck = spawnSync(
     pythonPath,
     [

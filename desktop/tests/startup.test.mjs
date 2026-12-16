@@ -16,6 +16,18 @@ function temporaryDirectory(t) {
   return root;
 }
 
+test("desktop setup leaves an incompatible clinical interpreter alone", t => {
+  const root = temporaryDirectory(t);
+  const suffix = process.platform === "win32" ? "Scripts/python.exe" : "bin/python";
+  const primary = path.join(root, ".venv", suffix);
+  const desktop = path.join(root, ".venv-ai", suffix);
+  fs.mkdirSync(path.dirname(primary), { recursive: true });
+  fs.writeFileSync(primary, "unavailable interpreter");
+  assert.equal(venvPython(root, {}), desktop);
+  assert.equal(fs.readFileSync(primary, "utf8"), "unavailable interpreter");
+  assert.equal(fs.existsSync(desktop), false);
+});
+
 test("an unsandboxed preload never publishes desktop IPC", () => {
   const script = fs.readFileSync(new URL("../src/preload.cjs", import.meta.url), "utf8");
   const require = () => ({ contextBridge: { exposeInMainWorld: () => assert.fail("published IPC") } });

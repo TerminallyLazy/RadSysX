@@ -1,10 +1,10 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { publicChildEnvironment } from "../src/environment.mjs";
-import { venvPython } from "../src/python.mjs";
+import { isDesktopPython, venvPython } from "../src/python.mjs";
 import { inspectAiDependencies } from "./ai-dependencies.mjs";
 import { checkWorkspaceDependencies, npmInstallEnvironment } from "./npm-environment.mjs";
 
@@ -16,16 +16,19 @@ const pythonPath = venvPython(workspaceRoot);
 const requirementsPath = path.join(workspaceRoot, "backend", "requirements-ai.txt");
 
 async function main() {
+  if (fs.existsSync(pythonPath) && !isDesktopPython(pythonPath)) {
+    throw new Error("Desktop AI requires a Python 3.12 virtual environment. Set RADSYSX_DESKTOP_PYTHON to its interpreter.");
+  }
   if (checkOnly) {
     await checkBootstrap();
     return;
   }
 
-  // Preserve a working repo interpreter when the host's default Python changes.
   if (!fs.existsSync(pythonPath)) {
     const python = findPython();
     if (!python) throw new Error("Install Python 3.12 or set RADSYSX_DESKTOP_PYTHON to a virtual environment interpreter.");
-    await run("python", python.command, [...python.args, "-m", "venv", ".venv"]);
+    const directory = path.dirname(path.dirname(pythonPath));
+    await run("python", python.command, [...python.args, "-m", "venv", directory]);
   }
   await run("pip", pythonPath, ["-m", "pip", "--require-virtualenv", "install", "--upgrade", "pip"]);
   await run("python-deps", pythonPath, ["-m", "pip", "--require-virtualenv", "install", "-r", requirementsPath]);
@@ -61,17 +64,7 @@ function findPython() {
     : [["python3.12"], ["python3"], ["python"]];
 
   for (const [command, ...args] of candidates) {
-    const probe = spawnSync(command, [
-      ...args,
-      "-c",
-      "import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)",
-    ], {
-      cwd: workspaceRoot,
-      env: publicChildEnvironment(process.env),
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    if (probe.status === 0) {
+    if (isDesktopPython(command, args)) {
       return { command, args };
     }
   }

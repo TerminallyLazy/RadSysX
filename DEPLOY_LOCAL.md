@@ -14,11 +14,13 @@ This starts the local clinical FastAPI backend, a production Next.js standalone 
 
 The desktop launcher first checks the local bootstrap, runs `npm run desktop:bootstrap` if setup is incomplete, then rebuilds the production shell if its source files, shared client, public assets, build configuration, npm lockfile or public settings change. The default public frontend API/viewer settings are same-origin, so the local app can reuse the same build if it chooses a fallback localhost port. Use `RADSYSX_DESKTOP_REBUILD_FRONTEND=1 npm run desktop` to force a rebuild, or `npm run desktop:dev-frontend` when intentionally developing against the Next.js dev server.
 
-`npm run desktop:bootstrap` is a cross-platform Node bootstrap helper. It uses the selected virtual environment or creates `.venv` with Python 3.12, installs `backend/requirements-ai.txt` including the clinical dependencies, runs workspace `npm install`, and then runs desktop doctor. Use `npm run desktop -- --check-only` or `npm run desktop:bootstrap -- --check` to verify an existing bootstrap without reinstalling dependencies. Use `npm run desktop:run` only when intentionally bypassing the user-facing setup check after setup is known good.
+`npm run desktop:bootstrap` is a cross-platform Node bootstrap helper. It uses the selected Python 3.12 virtual environment or creates a repo-local one, installs `backend/requirements-ai.txt` including the clinical dependencies, runs workspace `npm install`, and then runs desktop doctor. Use `npm run desktop -- --check-only` or `npm run desktop:bootstrap -- --check` to verify an existing bootstrap without reinstalling dependencies. Use `npm run desktop:run` only when intentionally bypassing the user-facing setup check after setup is known good.
 
 After upgrading an older checkout, run `npm ci` at the root and verify `npm ls --all`. Keep npm peer resolution enabled for the imaging stack.
 
 Run the app from a regular graphical user session with Chromium sandbox support. The renderer cannot use Node directly. Native file selection and capture go through the sandboxed preload bridge.
+
+A fresh checkout defaults to `.venv`. The desktop launcher preserves an existing incompatible Python installation there and uses or creates `.venv-ai` with Python 3.12. An explicit virtual environment takes priority over both paths.
 
 The desktop runtime, doctor, bootstrap, and smoke helpers use the platform-correct venv Python path (`.venv/bin/python` on Unix-like hosts, `.venv/Scripts/python.exe` on Windows). Set `RADSYSX_DESKTOP_PYTHON=/path/to/venv/bin/python` for an existing Python 3.12 virtual environment. A base interpreter can create a missing `.venv`. The installer only changes a virtual environment.
 

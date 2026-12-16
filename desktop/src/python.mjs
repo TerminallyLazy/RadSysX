@@ -3,6 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { publicChildEnvironment } from "./environment.mjs";
 
+export function isDesktopPython(command, args = []) {
+  return spawnSync(command, [
+    ...args, "-I", "-c", "import sys; sys.exit(sys.version_info[:2] != (3, 12))",
+  ], { env: publicChildEnvironment(process.env), stdio: "ignore" }).status === 0;
+}
+
 export function venvPython(workspaceRoot, env = process.env) {
   const configured = env.RADSYSX_DESKTOP_PYTHON || env.PYTHON;
   if (configured) {
@@ -14,9 +20,12 @@ export function venvPython(workspaceRoot, env = process.env) {
     const executable = probe.stdout.trim();
     if (executable) return executable;
   }
-  return process.platform === "win32"
-    ? path.join(workspaceRoot, ".venv", "Scripts", "python.exe")
-    : path.join(workspaceRoot, ".venv", "bin", "python");
+  const interpreter = process.platform === "win32" ? "Scripts/python.exe" : "bin/python";
+  const primary = path.join(workspaceRoot, ".venv", interpreter);
+  const desktop = path.join(workspaceRoot, ".venv-ai", interpreter);
+  // A clinical-only checkout can already own .venv with a different Python.
+  if (fs.existsSync(primary)) return isDesktopPython(primary) ? primary : desktop;
+  return fs.existsSync(desktop) ? desktop : primary;
 }
 
 export function pythonCommand(workspaceRoot) {
