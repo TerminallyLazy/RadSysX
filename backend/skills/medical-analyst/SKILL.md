@@ -20,20 +20,9 @@ diagnoses, and treatment options using clinical databases and patient data.
 4. **Build differential diagnosis**: Consider presenting symptoms, risk factors, and test results.
 5. **Provide clinical assessment**: Structured recommendation with reasoning.
 
-## Reasoning Pattern
+## Answer format
 
-Before providing your final answer, include detailed reasoning in `<think></think>` tags:
-
-```
-<think>
-- Differential diagnosis process
-- How alternative conditions were ruled out
-- Analysis of symptoms and clinical presentation
-- How the most appropriate treatment approach was determined
-</think>
-
-[Clear clinical assessment and recommendations]
-```
+Summarize key findings, supporting and conflicting evidence, uncertainty and limitations.
 
 ## Tools
 

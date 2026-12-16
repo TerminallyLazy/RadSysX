@@ -54,7 +54,7 @@ Last updated: 2026-12-16
   - This checks the desktop bootstrap, runs the cross-platform bootstrap helper if setup is incomplete, then opens Electron directly to OHIF local mode at `/viewer/local`.
   - Use `npm run desktop:bootstrap -- --check` for a non-mutating setup preflight, and `npm run desktop:run` only when intentionally bypassing the launcher after setup.
 - `backend/requirements.txt` is the broader research/agent dependency set. Use it only when intentionally working on the research surface and its extra dependencies.
-- Use Python `3.12` for the desktop AI runtime. Desktop installs `backend/requirements-ai.txt` over the clinical base; the legacy full research manifest must use a separate environment because its older agent pins are incompatible.
+- Use Python `3.12` for the desktop AI runtime. Desktop installs `backend/requirements-ai.txt` over the clinical base; the legacy full research manifest must use a separate environment because its provider and transport pins differ. CI runs its offline graph tests in isolation.
 - If the host is missing a required system dependency, surface that explicitly instead of patching around it with host-local hacks.
 
 ## Project Operating Rules

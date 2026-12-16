@@ -55,10 +55,14 @@ def public_url(value: Any) -> str | None:
         return None
 
 
+def strip_private_blocks(value: str) -> str:
+    return _PRIVATE_BLOCKS.sub("", value).strip()
+
+
 def _public_text(value: Any, limit: int) -> str:
     if not isinstance(value, str):
         return ""
-    text = _PRIVATE_BLOCKS.sub("", value)
+    text = strip_private_blocks(value)
     # Citations use application source IDs; arbitrary model-authored links do
     # not acquire source authority merely by appearing in the answer.
     text = re.sub(r"\[([^\]]+)\]\(https?://[^)]+\)", r"\1", text)

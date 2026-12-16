@@ -23,20 +23,9 @@ medication information, drug interactions, and treatment recommendations.
 3. **Cross-reference interactions**: When multiple drugs are involved, check for known interactions and contraindications.
 4. **Formulate recommendation**: Provide a clear, evidence-based answer.
 
-## Reasoning Pattern
+## Answer format
 
-Before providing your final answer, include detailed reasoning in `<think></think>` tags:
-
-```
-<think>
-- Analysis of the medication request
-- Potential drug interactions or contraindications considered
-- Why certain medications were selected over others
-- Relevant pharmacological considerations
-</think>
-
-[Clear, concise final recommendation]
-```
+Give a concise recommendation with relevant evidence, interactions, contraindications and uncertainty.
 
 ## Tool Usage Examples
 

@@ -27,18 +27,24 @@ RADSYSX_IMPORT_ERROR = None
 try:
     if not RESEARCH_RUNTIME:
         raise ImportError("Research runtime is disabled in this app mode.")
-    from backend.radsysx import process_query, stream_query, enable_disable_mcp  # type: ignore
+    if __package__:
+        from .radsysx import enable_disable_mcp, is_mcp_enabled, process_query, stream_query
+    else:
+        from radsysx import enable_disable_mcp, is_mcp_enabled, process_query, stream_query
 except Exception as exc:
     RADSYSX_IMPORT_ERROR = exc
 
-    def process_query(query: str):  # type: ignore
+    async def process_query(query: str):
         return "RadSysX agent stack is unavailable."
 
-    async def stream_query(query: str):  # type: ignore
+    async def stream_query(query: str, mcp_enabled: bool | None = None):
         yield "RadSysX agent stack is unavailable."
 
-    def enable_disable_mcp(enabled: bool):  # type: ignore
+    def enable_disable_mcp(enabled: bool):
         return "MCP toggle is unavailable."
+
+    def is_mcp_enabled():
+        return False
 
 MCP_IMPORT_ERROR = None
 
@@ -271,108 +277,62 @@ class MCPServerInstallRequest(BaseModel):
 async def process(request: QueryRequest):
     """API endpoint to process user queries and return only human-readable content."""
     try:
-        result = await asyncio.to_thread(process_query, request.query)
+        result = await process_query(request.query)
         return {"result": result}
     except Exception as e:
         print("Error processing query. Please try again later.")
         return {"error": "Error processing query. Please try again later."}
 
 
-# MCP Status Endpoint
 @research_router.get("/mcp/status")
 async def get_mcp_status():
-    """Get the current status of MCP integration."""
-    try:
-        # Call the function to get current MCP enabled status
-        # This assumes you've implemented a way to check if MCP is enabled
-        result = {"enabled": True}  # Replace with actual status check
-        return result
-    except Exception as e:
-        return {"error": "Error getting MCP status. Please try again later."}
+    return {"enabled": is_mcp_enabled()}
 
 
-# MCP Toggle Endpoint
+class MCPSettings(BaseModel):
+    enabled: bool = True
+
+
 @research_router.post("/mcp/toggle")
-async def toggle_mcp(request: dict = {"enabled": True}):
-    """Toggle MCP integration on or off."""
+async def toggle_mcp(request: MCPSettings = MCPSettings()):
     try:
-        enabled = request.get("enabled", True)
-        result = await asyncio.to_thread(enable_disable_mcp, enabled)
-        return {"status": result, "enabled": enabled}
-    except Exception as e:
+        result = await asyncio.to_thread(enable_disable_mcp, request.enabled)
+        return {"status": result, "enabled": is_mcp_enabled()}
+    except Exception:
         return {"error": "Error toggling MCP. Please try again later."}
 
 
-# New streaming endpoint
 @research_router.post("/stream")
 @research_router.get("/stream")
 async def stream(request: Request):
-    """API endpoint to stream user query responses as they become available."""
-    # Handle both GET and POST requests
-    if request.method == "GET":
-        # Extract query from URL parameters
-        query_params = dict(request.query_params)
-        user_query = query_params.get("query", "")
-        # Get MCP status from query params (default to True if not provided)
-        mcp_enabled_str = query_params.get("mcp_enabled", "true").lower()
-        mcp_enabled = mcp_enabled_str != "false"  # Anything except "false" will enable MCP
-    else:
-        # For POST requests, extract from JSON body
-        try:
-            body = await request.json()
-            user_query = body.get("query", "")
-            mcp_enabled = body.get("mcp_enabled", True)
-        except:
-            user_query = ""
-            mcp_enabled = True
-    
-    if not user_query:
-        return {"error": "No query provided"}
-    
-    # Set MCP integration status before processing the query
+    """Stream one query without changing the research default for other clients."""
     try:
-        await asyncio.to_thread(enable_disable_mcp, mcp_enabled)
-        print(f"MCP integration set to: {mcp_enabled}")
-    except Exception as e:
-        print("Error setting MCP status. Please try again later.")
-    
+        body = dict(request.query_params) if request.method == "GET" else await request.json()
+    except ValueError:
+        return {"error": "Invalid request"}
+    query = body.get("query") if isinstance(body, dict) else None
+    if not isinstance(query, str) or not query.strip():
+        return {"error": "No query provided"}
+    enabled = body.get("mcp_enabled")
+    if isinstance(enabled, str) and enabled.lower() in {"true", "false"}:
+        enabled = enabled.lower() == "true"
+    if enabled is not None and not isinstance(enabled, bool):
+        return {"error": "Invalid MCP setting"}
+
     async def event_generator():
         try:
-            # Use a generator function from the RadSysX agent stack with MCP support
-            last_tool_used = None
-            async for chunk in stream_query(user_query):
-                if not chunk:
-                    continue
-                    
-                # If this is a tool usage notification from the backend
-                if isinstance(chunk, dict) and "tool_use" in chunk:
-                    # Send tool usage information as a special event
-                    tool_info = chunk["tool_use"]
-                    tool_name = tool_info.get("name", "unknown_tool")
-                    
-                    if tool_name != last_tool_used:  # Only notify about new tools
-                        last_tool_used = tool_name
-                        tool_data = {"tool_use": {"tool_name": tool_name}}
-                        yield f"data: {json.dumps(tool_data)}\n\n"
-                else:
-                    # Regular text chunks
-                    response_data = {"chunk": chunk} if isinstance(chunk, str) else chunk
-                    yield f"data: {json.dumps(response_data)}\n\n"
-        except Exception as e:
-            print("Error in streaming.")
-            # Send the error to the client
-            yield f"data: {json.dumps({'error': 'Unable to process your query. Please try again later.'})}\n\n"
-            yield "data: [DONE]\n\n"
-    
-    # Return a streaming response
+            async for chunk in stream_query(query, enabled):
+                if chunk:
+                    data = {"chunk": chunk} if isinstance(chunk, str) else chunk
+                    yield f"data: {json.dumps(data)}\n\n"
+        except Exception:
+            yield 'data: {"error": "Unable to process your query. Please try again later."}\n\n'
+        yield "data: [DONE]\n\n"
+
     return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-        }
+        event_generator(), media_type="text/event-stream", headers={"Cache-Control": "no-store"},
     )
+
 
 # Create FHIR server instance for handling tool requests
 try:

@@ -3,7 +3,6 @@
 ## Medication Review Template
 
 ```
-<think>
 1. Current medications: [list]
 2. New medication proposed: [name, dose, route]
 3. Interaction check:
@@ -13,13 +12,11 @@
 4. Contraindications: [list]
 5. Dose adjustment needed: [renal/hepatic considerations]
 6. Monitoring parameters: [labs, vitals, symptoms]
-</think>
 ```
 
 ## Differential Diagnosis Template
 
 ```
-<think>
 1. Presenting complaint: [summary]
 2. Key features:
    - Positive findings: [list]
@@ -30,13 +27,11 @@
    c. [Cannot miss] - Supporting: [...] Opposing: [...]
 4. Recommended workup: [tests to differentiate]
 5. Red flags to monitor: [list]
-</think>
 ```
 
 ## Literature Review Template
 
 ```
-<think>
 1. Clinical question (PICO format):
    - Population: [who]
    - Intervention: [what]
@@ -49,18 +44,15 @@
 4. Evidence synthesis: [agreement/conflict between sources]
 5. Limitations: [gaps, biases, applicability]
 6. Conclusion strength: [strong/moderate/weak/insufficient]
-</think>
 ```
 
 ## Emergency Assessment Template
 
 ```
-<think>
 1. ABCs assessment: [airway, breathing, circulation status]
 2. Immediate threats: [life-threatening conditions to rule out]
 3. Focused history: [relevant details]
 4. Examination findings: [key signs]
 5. Time-sensitive interventions: [what must happen now]
 6. Disposition: [admit/discharge/transfer considerations]
-</think>
 ```

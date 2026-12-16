@@ -20,20 +20,9 @@ literature, clinical trials, and research papers.
 4. **Get full text when needed**: Use `Return_pmc_link` then `Return_article_text` for in-depth analysis.
 5. **Synthesize findings**: Compile evidence with proper citations and PubMed URLs.
 
-## Reasoning Pattern
+## Answer format
 
-Before providing your final answer, include detailed reasoning in `<think></think>` tags:
-
-```
-<think>
-- Search strategy and why specific terms were chosen
-- How the quality and relevance of research was evaluated
-- Process for synthesizing information from multiple sources
-- Limitations or gaps in the research identified
-</think>
-
-[Evidence-based conclusion with citations]
-```
+Summarize the search terms, evidence quality and limitations. Cite the studies supporting each conclusion.
 
 ## Tools
 

@@ -130,6 +130,10 @@ The research surface still includes a LangGraph/deepagents-style multi-agent sta
 2. researcher/literature workflows
 3. medical analyst workflows
 
+Use `OPENAI_API_KEY` only in the research backend environment. The optional supervisor keeps scratch files in per-run memory and reads the packaged skills through a read-only mount. Both package and direct-script entry points use the same graph. `POST /stream` accepts a JSON query and optional boolean `mcp_enabled`. This override applies only to that stream. Responses are server-sent JSON events with `chunk` and `agent` fields followed by `[DONE]`. Use `POST /mcp/toggle` to change the research default.
+
+Run `.venv-research/bin/python -m pytest backend/tests/research_runtime.py -q` for the network-isolated research graph tests.
+
 ### Chat and MCP
 
 The repo still supports:

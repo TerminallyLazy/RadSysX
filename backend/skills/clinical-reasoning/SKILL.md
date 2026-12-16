@@ -1,7 +1,7 @@
 ---
 name: clinical-reasoning
 description: >-
-  Cross-cutting skill for chain-of-thought medical reasoning. Provides
+  Cross-cutting skill for evidence-based research summaries. Provides
   structured thinking frameworks for clinical decision-making, differential
   diagnosis, and treatment planning. Use alongside any medical agent for
   improved reasoning transparency.
@@ -13,18 +13,10 @@ This skill provides structured reasoning patterns for medical decision-making.
 All medical agents should use these patterns to ensure transparent,
 evidence-based analysis.
 
-## Chain-of-Thought Pattern
+## Answer format
 
-Always structure your reasoning inside `<think></think>` tags before giving
-your final answer. This ensures transparency in clinical decision-making.
-
-```
-<think>
-[Step-by-step reasoning here]
-</think>
-
-[Final answer here]
-```
+Report the findings, supporting evidence, uncertainty and limitations.
+Keep private reasoning, raw tool responses and patient identifiers out of summaries.
 
 ## Reasoning Frameworks
 

@@ -17,7 +17,7 @@
 ## Work Guidance
 
 - Update a skill when changing the durable capability, expected inputs, output shape, or tool assumptions for that agent role.
-- Keep medical wording conservative and evidence-oriented.
+- Keep medical wording conservative and evidence-oriented. Request concise sources, findings and limitations. Do not request private reasoning or raw tool transcripts.
 
 ## Verification
 
