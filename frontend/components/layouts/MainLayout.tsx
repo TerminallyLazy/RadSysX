@@ -4,8 +4,6 @@ import React from 'react';
 import { Panel } from '@/components/Panel';
 import { cn } from '@/lib/utils';
 
-type ViewportLayout = "1x1" | "2x2" | "3x3";
-
 interface MainLayoutProps {
   children: React.ReactNode;
   leftPanel: React.ReactNode;
@@ -34,7 +32,7 @@ export function MainLayout({
   const rightWidth = panelWidth(rightPanelCollapsed);
 
   return (
-    <div className={cn(
+    <div data-theme={theme} className={cn(
       "medical-viewer w-screen h-screen overflow-hidden relative bg-white dark:bg-[#0a0d13]",
       className
     )}>

@@ -1,10 +1,12 @@
-/* eslint-disable */
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { getAppMode, getPublicAppMode } from '@radsysx/clinical-web/env';
+
+const require = createRequire(import.meta.url);
+const frontendRoot = import.meta.dirname;
+const workspaceRoot = path.resolve(frontendRoot, '..');
+
 /** @type {import('next').NextConfig} */
-const path = require('path');
-
-const frontendRoot = __dirname;
-const workspaceRoot = path.resolve(__dirname, '..');
-
 const nextConfig = {
   // Use standalone output for better package handling
   output: 'standalone',
@@ -99,10 +101,11 @@ const nextConfig = {
   
   // Proxy BiomedParse API requests to the backend during local development
   async rewrites() {
+    if (getAppMode() !== 'research' || getPublicAppMode() !== 'research') return [];
     return [
       {
         source: '/api/biomedparse/:path*',
-        destination: `${process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8001'}/api/biomedparse/:path*`,
+        destination: `${process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000'}/api/biomedparse/:path*`,
       },
     ];
   },
@@ -112,7 +115,6 @@ const nextConfig = {
     unoptimized: true, // Disable Next.js image optimization for DICOM files
   },
 
-  // The dedicated SWC minifier flag has been removed in Next 15; modern minifier is always on.
-}
+};
 
-module.exports = nextConfig 
+export default nextConfig;

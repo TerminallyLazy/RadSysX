@@ -6,6 +6,7 @@ export function frontendBuildFingerprint(workspaceRoot, env) {
   const hash = createHash("sha256");
   hash.update(JSON.stringify([
     env.NEXT_PUBLIC_BACKEND_URL,
+    env.NEXT_PUBLIC_BP_API_BASE,
     env.NEXT_PUBLIC_VIEWER_BASE_URL,
     env.NEXT_PUBLIC_RADSYSX_APP_MODE,
   ]));

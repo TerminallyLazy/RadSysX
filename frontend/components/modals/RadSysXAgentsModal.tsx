@@ -3,7 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X } from 'lucide-react';
 import RadSysXAgent from "@/components/radsysxAgents";
-import { RadSysXAgentsModalProps } from '@/lib/types/app';
+import type { RadSysXAgentsModalProps } from '@/lib/types/app';
 
 export function RadSysXAgentsModal({ isOpen, onClose }: RadSysXAgentsModalProps) {
   const [position, setPosition] = useState({ x: 100, y: 100 });

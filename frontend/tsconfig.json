@@ -33,7 +33,6 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    "../radfiles/gemm.jsx",
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [

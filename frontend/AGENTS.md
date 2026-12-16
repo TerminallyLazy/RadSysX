@@ -23,7 +23,7 @@
 ## Work Guidance
 
 - Use existing TypeScript strict-mode patterns.
-- The shell uses React 19. Keep it independent of the pinned OHIF runtime. Run the ESLint CLI with the workspace flat config in `eslint.config.mjs`.
+- The shell uses React 19 and native ES modules. Keep one typed Tailwind configuration and a single PostCSS pipeline in `postcss.config.mjs`. The Next.js config is `next.config.mjs`. Keep it independent of the pinned OHIF runtime. Run the ESLint CLI with the workspace flat config in `eslint.config.mjs`.
 - Keep clinical pages study-centric and backend-authoritative.
 - Keep research viewer components separate from clinical launch/worklist flow.
 - Do not send DICOM bytes directly from the browser to third-party AI services in `pilot` or `clinical`.
@@ -31,7 +31,7 @@
 ## Verification
 
 - `npm test --workspace frontend` runs synthetic research regressions without live providers or devices.
-- `npm run lint --workspace frontend`
+- `npm run lint --workspace frontend -- --max-warnings 0`
 - `npm run type-check --workspace frontend`
 - `npm run build --workspace frontend`
 

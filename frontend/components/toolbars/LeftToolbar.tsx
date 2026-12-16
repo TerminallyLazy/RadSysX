@@ -1,29 +1,16 @@
-/* eslint-disable */
 import React, { useState } from 'react';
 import {
   Move, ZoomIn, ContrastIcon, Layers, Ruler, Square, Gauge, ScanLine,
-  Stethoscope, LineChart, Crop, Circle, ArrowLeftRight, Download, Share2, FileImage,
-  Settings, Layout, Sun, Moon, Maximize2, RotateCcw
+  Stethoscope, LineChart, Crop, Circle, ArrowLeftRight,
+  Layout, Sun, Moon, Maximize2, RotateCcw
 } from 'lucide-react';
 import { useToast } from '@/lib/use-toast';
 import { CustomToolButton } from '@/components/CustomToolButton';
 import { Panel } from '@/components/Panel';
 import { cn } from '@/lib/utils';
-import { LeftToolbarProps } from '@/lib/types/app';
+import type { LeftToolbarProps } from '@/lib/types/app';
 
-// Extended props used only by this toolbar
-interface ExtraProps {
-  theme: 'light' | 'dark';
-  onThemeChange: (theme: 'light' | 'dark') => void;
-  layout: '1x1' | '2x2' | '3x3';
-  onLayoutChange: (layout: '1x1' | '2x2' | '3x3') => void;
-  onToggleFullscreen: () => void;
-  setIsRadSysXModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
-}
-
-type Props = LeftToolbarProps & ExtraProps;
-
-export function LeftToolbar(props: Props) {
+export function LeftToolbar(props: LeftToolbarProps) {
   const {
     isExpanded,
     onExpandedChange,
@@ -36,7 +23,6 @@ export function LeftToolbar(props: Props) {
     onToggleFullscreen,
   } = props;
 
-  const [toolHistory, setToolHistory] = useState<(typeof activeTool)[]>([]);
   const [showSegmentationPanel, setShowSegmentationPanel] = useState(false);
 
   const segmentationTools = ['Brush', 'CircleScissor', 'RectangleScissor'] as const;
@@ -71,7 +57,6 @@ export function LeftToolbar(props: Props) {
     if (setActiveTool) {
       if (activeTool === c3dTool) return;
       setActiveTool(c3dTool);
-      setToolHistory(prev => [...prev.filter(t => t !== c3dTool), c3dTool]);
     }
   };
 
@@ -80,12 +65,11 @@ export function LeftToolbar(props: Props) {
     if (setActiveTool) {
       if (activeTool === tool) return;
       setActiveTool(tool);
-      setToolHistory(prev => [...prev.filter(t => t !== tool), tool]);
     }
   };
 
   const cycleLayout = () => {
-    const order: ExtraProps['layout'][] = ['1x1', '2x2', '3x3'];
+    const order: LeftToolbarProps['layout'][] = ['1x1', '2x2', '3x3'];
     const next = order[(order.indexOf(layout) + 1) % order.length];
     onLayoutChange(next);
   };
@@ -163,4 +147,4 @@ export function LeftToolbar(props: Props) {
       )}
     </Panel>
   );
-} 
+}

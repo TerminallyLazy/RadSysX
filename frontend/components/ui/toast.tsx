@@ -3,9 +3,8 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
-import type { Toast as ToastType } from "@/lib/types/toast";
 import { useEffect } from 'react';
-import { useToast, type Toast } from '@/components/ui/use-toast';
+import type { Toast } from '@/components/ui/use-toast';
 
 export interface ToastProps {
   id: string;

@@ -90,10 +90,7 @@ export const apiClient = {
   },
 
   // Analysis
-  analyzeImage: async ({
-    model,
-    imageId,
-  }: {
+  analyzeImage: async (_input: {
     model: string;
     imageId: string;
   }): Promise<AnalysisResult> => {
@@ -107,9 +104,7 @@ export const apiClient = {
     };
   },
 
-  getAnalysisResults: async ({
-    studyId,
-  }: {
+  getAnalysisResults: async (_input: {
     studyId: string;
   }): Promise<AnalysisResult[]> => {
     // Placeholder
@@ -117,10 +112,7 @@ export const apiClient = {
   },
 
   // Search
-  searchMedicalImages: async ({
-    query,
-    mode,
-  }: {
+  searchMedicalImages: async (_input: {
     query: string;
     mode: 'text' | 'voice';
   }): Promise<SearchResult> => {
@@ -164,9 +156,7 @@ export const apiClient = {
     };
   },
 
-  textToSpeechResponse: async ({
-    text,
-  }: {
+  textToSpeechResponse: async (_input: {
     text: string;
   }): Promise<{ audioUrl: string }> => {
     return { audioUrl: 'path/to/file.mp3' };

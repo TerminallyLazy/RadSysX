@@ -12,12 +12,12 @@ async function testMultiViewportToolSwitching() {
     console.log('✅ Cornerstone3D initialized');
     
     // Get rendering engine
-    const renderingEngine = await getRenderingEngineInstance();
+    await getRenderingEngineInstance();
     console.log('✅ Rendering engine obtained');
     
     // Create a tool group
     const toolGroupId = 'test-tool-group';
-    const toolGroup = await createToolGroup(toolGroupId);
+    await createToolGroup(toolGroupId);
     console.log('✅ Tool group created');
     
     // Simulate tool switching sequence that was causing crashes
