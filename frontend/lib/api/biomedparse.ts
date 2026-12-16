@@ -1,3 +1,5 @@
+import { getPublicAppMode } from '@radsysx/clinical-web/env';
+
 // BiomedParse API client (frontend)
 // Types must mirror backend Pydantic response models
 
@@ -32,28 +34,21 @@ export type Predict3DResponse = {
   results: Predict3DResult[];
 };
 
-const CLOUD_API_BASE = process.env.NEXT_PUBLIC_BP_API_BASE || '';
-const LOCAL_API_BASE = '/api/biomedparse/v1';
+const API_BASE = (process.env.NEXT_PUBLIC_BP_API_BASE || '/api/biomedparse/v1').replace(/\/$/, '');
 
-async function requestWithFallback(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  // Prefer cloud if configured
-  const tryFetch = async (url: string) => fetch(url, init);
-  const url = String(input);
+async function request(url: string, init?: RequestInit): Promise<Response> {
+  if (getPublicAppMode() !== 'research') throw new Error('BioMedParse is research-only.');
+  return fetch(url, { ...init, redirect: 'error', cache: 'no-store' });
+}
 
-  if (CLOUD_API_BASE) {
-    try {
-      const cloudUrl = url.replace(LOCAL_API_BASE, CLOUD_API_BASE);
-      const res = await tryFetch(cloudUrl);
-      if (res.ok) return res;
-      // fall back only on network/5xx or 404 at cloud endpoint
-    } catch {
-      // network error -> fall back
-    }
-  }
-  return tryFetch(url);
+export function artifactUrl(path?: string): string | undefined {
+  if (!path || getPublicAppMode() !== 'research') return;
+  const name = path.match(/^\/api\/biomedparse\/v1\/files\/((?:seg|prob)_[a-f0-9]{32}\.npz)$/)?.[1];
+  if (name) return `${API_BASE}/files/${name}`;
 }
 
 export async function predict2D(params: {
+  signal?: AbortSignal;
   file: File;
   prompts: string[];
   return_heatmap?: boolean;
@@ -65,7 +60,8 @@ export async function predict2D(params: {
   const query = new URLSearchParams();
   if (params.return_heatmap) query.set('return_heatmap', 'true');
   if (typeof params.threshold === 'number') query.set('threshold', String(params.threshold));
-  const res = await requestWithFallback(`${LOCAL_API_BASE}/predict-2d?${query.toString()}`, {
+  const res = await request(`${API_BASE}/predict-2d?${query.toString()}`, {
+    signal: params.signal,
     method: 'POST',
     body: form,
   });
@@ -76,6 +72,7 @@ export async function predict2D(params: {
 }
 
 export async function predict3DNifti(params: {
+  signal?: AbortSignal;
   file: File;
   prompts: string[];
   return_heatmap?: boolean;
@@ -89,7 +86,8 @@ export async function predict3DNifti(params: {
   if (params.return_heatmap) query.set('return_heatmap', 'true');
   if (typeof params.threshold === 'number') query.set('threshold', String(params.threshold));
   if (typeof params.slice_batch_size === 'number') query.set('slice_batch_size', String(params.slice_batch_size));
-  const res = await requestWithFallback(`${LOCAL_API_BASE}/predict-3d-nifti?${query.toString()}`, {
+  const res = await request(`${API_BASE}/predict-3d-nifti?${query.toString()}`, {
+    signal: params.signal,
     method: 'POST',
     body: form,
   });
@@ -100,18 +98,7 @@ export async function predict3DNifti(params: {
 }
 
 export async function health(): Promise<{ status: string; gpu_available: boolean }> {
-  const res = await requestWithFallback(`${LOCAL_API_BASE}/health`);
+  const res = await request(`${API_BASE}/health`);
   if (!res.ok) throw new Error('health failed');
   return (await res.json()) as { status: string; gpu_available: boolean };
 }
-
-export async function fetchNpz(params: { name: string; key?: 'seg' | 'prob' }): Promise<{ shape: number[]; dtype: 'uint8'; data_base64: string }> {
-  const q = new URLSearchParams();
-  q.set('name', params.name);
-  if (params.key) q.set('key', params.key);
-  const res = await requestWithFallback(`${LOCAL_API_BASE}/fetch-npz?${q.toString()}`);
-  if (!res.ok) throw new Error(`fetch-npz failed: ${res.status}`);
-  return (await res.json()) as { shape: number[]; dtype: 'uint8'; data_base64: string };
-}
-
-

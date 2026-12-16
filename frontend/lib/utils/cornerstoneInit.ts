@@ -9,8 +9,6 @@
  * - Improved cache management
  */
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import type { 
   Types as CoreTypes,
   Enums as CoreEnums,
@@ -141,7 +139,6 @@ async function loadCornerstoneModules(): Promise<CornerstoneModulesType> {
     return cornerstoneModules;
   }
 
-  console.log('Loading Cornerstone 3D modules dynamically...');
   try {
     const [
       csCoreModuleResponse,
@@ -197,7 +194,6 @@ async function loadCornerstoneModules(): Promise<CornerstoneModulesType> {
     cornerstoneModules = modulesResult;
     globalState.modulesLoaded = true;
     
-    console.log('✅ Cornerstone 3D modules loaded successfully');
     
     return modulesResult;
   } catch (error) {
@@ -212,27 +208,23 @@ async function loadCornerstoneModules(): Promise<CornerstoneModulesType> {
  */
 export async function initializeCornerstone3D(): Promise<void> {
   if (typeof window === 'undefined') {
-    console.log('Skipping Cornerstone 3D initialization on server side');
     return;
   }
 
   const globalState = getGlobalCornerstoneState();
 
   if (globalState.isInitializedCore && globalState.isInitializedTools && globalState.isInitializedDicomLoader) {
-    console.log('Cornerstone 3D already fully initialized (global state).');
     return;
   }
 
   if (globalState.isInitializing) {
     // Another call is already initializing; simply await the stored promise
-    console.log('Cornerstone 3D initialization already in progress – awaiting.');
     if (globalState.initializationPromise) {
       await globalState.initializationPromise;
     }
     return;
   }
 
-  console.log('Initializing Cornerstone 3D (v3.x compatible)...');
   globalState.isInitializing = true;
 
   // Store the promise so concurrent callers can await
@@ -263,26 +255,20 @@ export async function initializeCornerstone3D(): Promise<void> {
       } = modules;
 
       if (!globalState.isInitializedCore) {
-        console.log('Initializing Cornerstone 3D Core...');
         const cornerstoneConfig = {};
         csCoreResolved.init(cornerstoneConfig);
         globalState.isInitializedCore = true;
-        console.log('✅ Cornerstone 3D Core initialized');
       }
 
       if (!globalState.isInitializedTools) {
-        console.log('Initializing Cornerstone 3D Tools...');
         csToolsResolved.init();
         globalState.isInitializedTools = true;
-        console.log('✅ Cornerstone 3D Tools initialized');
       }
 
       if (!globalState.isInitializedDicomLoader) {
-        console.log('Initializing Cornerstone DICOM Image Loader...');
         // init() registers wadouri/wadors/dicomfile scheme handlers and spawns decode workers
         csDicomImageLoaderResolved.init();
         globalState.isInitializedDicomLoader = true;
-        console.log('✅ Cornerstone DICOM Image Loader initialized');
       }
       
       if (!globalState.renderingEngine) {
@@ -339,7 +325,6 @@ export async function initializeCornerstone3D(): Promise<void> {
           }
       }
 
-      console.log('🎉 Cornerstone 3D initialization complete (v3.x)!');
     } catch (_error: any) { 
       console.error('❌ Cornerstone 3D initialization failed:', _error);
       throw new Error(`Cornerstone 3D initialization failed: ${(_error as Error).message}`);
@@ -558,12 +543,6 @@ export async function setActiveToolInGroup(toolGroupId: string, uiTool: UiToolTy
 
   const newToolName = await mapUiToolToCornerstone3D(uiTool);
 
-  // Handle de-selection (passing null/undefined means no active tool)
-  if (!newToolName) {
-    toolGroup.setToolActive(undefined as any, {} as any);
-    return;
-  }
-
   const prevPrimary = toolGroup.getCurrentActivePrimaryToolName?.();
   if (prevPrimary === newToolName) {
     return;
@@ -615,12 +594,13 @@ export async function setActiveToolInGroup(toolGroupId: string, uiTool: UiToolTy
     }
   } catch {}
 
-  // NEW ➜ Passivate previous primary tool before changing bindings
   if (prevPrimary && prevPrimary !== newToolName) {
     try {
       toolGroup.setToolPassive(prevPrimary);
     } catch {}
   }
+
+  if (!newToolName) return;
 
   // Ensure new tool is available in the group
   try {
@@ -630,7 +610,6 @@ export async function setActiveToolInGroup(toolGroupId: string, uiTool: UiToolTy
   } catch {}
 
   // Activate new primary tool on LMB, but for Window/Level keep secondary/wheel bindings to coexist with Pan/Zoom behavior
-  const isWindowLevel = newToolName === modules?.WindowLevelToolClass?.toolName;
   toolGroup.setToolActive(newToolName, {
     bindings: [{ mouseButton: modules.ToolEnums?.MouseBindings?.Primary ?? 1 }],
   });
@@ -708,8 +687,7 @@ const DEFAULT_RENDERING_ENGINE_ID = 'defaultRenderingEngine';
 /**
  * Add viewport to both Camera and WindowLevel synchronizers (global singletons)
  */
-export async function addViewportToGlobalSync(viewportId: string, renderingEngineId: string): Promise<void> {
-  await initializeCornerstone3D();
+export function addViewportToGlobalSync(viewportId: string, renderingEngineId: string, syncCamera: boolean) {
   const modules = cornerstoneModules;
   if (!modules?.csToolsResolved) return;
 
@@ -730,34 +708,22 @@ export async function addViewportToGlobalSync(viewportId: string, renderingEngin
     if (typeof wlFactory !== 'function' && (modules.csToolsResolved as any).synchronizers) {
       wlFactory = (modules.csToolsResolved as any).synchronizers.createVOISynchronizer;
     }
-    // Fallback to local dist bundle (exported synchronizers) if still undefined
-    if (typeof wlFactory !== 'function') {
-      try {
-        // Dynamic import to avoid static dependency
-        // eslint-disable-next-line import/no-relative-parent-imports, @typescript-eslint/ban-ts-comment
-        // @ts-ignore
-        const localSync: any = await import('../../dist/@cornerstonejs/tools/dist/esm/synchronizers/synchronizers/createVOISynchronizer.js');
-        wlFactory = localSync?.default;
-      } catch {}
-    }
     if (typeof wlFactory === 'function') {
       (globalThis as any).__globalVOISync = wlFactory('globalVOISync');
       try { (globalThis as any).__globalVOISync.setOptions({ syncOnFrameRendered: true }); } catch {}
     }
   }
 
-  // Add viewport
+  // Preserve the different camera orientations of multiplanar views.
   const camSync = (globalThis as any).__globalCameraSync as any;
-  try { camSync?.add?.({ viewportId, renderingEngineId }); } catch {}
+  if (syncCamera) camSync?.add?.({ viewportId, renderingEngineId });
 
   const wlSync = (globalThis as any).__globalVOISync as any;
   try { wlSync?.add?.({ viewportId, renderingEngineId }); } catch {}
 }
 
-export async function removeViewportFromGlobalCameraSync(viewportId: string, renderingEngineId: string): Promise<void> {
-  const sync = (globalThis as any).__globalCameraSync as any;
-  if (!sync?.remove) return;
-  try {
-    sync.remove({ viewportId, renderingEngineId });
-  } catch {}
-} 
+export function removeViewportFromGlobalSync(viewportId: string, renderingEngineId: string) {
+  for (const sync of [(globalThis as any).__globalCameraSync, (globalThis as any).__globalVOISync]) {
+    sync?.remove?.({ viewportId, renderingEngineId });
+  }
+}

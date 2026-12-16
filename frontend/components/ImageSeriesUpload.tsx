@@ -2,42 +2,36 @@ import React, { useCallback, useState, useMemo } from 'react';
 import { useDropzone, type DropzoneProps } from 'react-dropzone';
 import { Upload, X, FileImage, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import type { LoadedImage } from '@/lib/types';
 
 interface ImageSeriesUploadProps {
+  images: LoadedImage[];
   onUploadComplete: (files: File[]) => void | Promise<void>;
   maxFiles?: number;
   acceptedFileTypes?: string[];
 }
 
 export function ImageSeriesUpload({
+  images,
   onUploadComplete,
   maxFiles = 500,
-  acceptedFileTypes = ['.dcm', '.png', 'image/dicom', 'image/png']
+  acceptedFileTypes,
 }: ImageSeriesUploadProps) {
-  const [uploadProgress, setUploadProgress] = useState<number>(0);
-  const [isUploading, setIsUploading] = useState<boolean>(false);
-  const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
-  const onDrop = useCallback(async (acceptedFiles: File[]) => {
-    console.log('Dropped files:', acceptedFiles); // Debug log
+  const updateSelection = useCallback(async (files: File[]) => {
     setIsUploading(true);
-    setUploadedFiles(acceptedFiles);
-
-    // Sort files by name to maintain series order
-    const sortedFiles = acceptedFiles.sort((a, b) => a.name.localeCompare(b.name));
-
+    setFailure(null);
     try {
-      await onUploadComplete(sortedFiles);
-    } catch (error) {
-      console.error('Upload error:', error);
+      await onUploadComplete(files);
+    } catch {
+      setFailure('Cannot read this selection. Choose supported, nonempty image files.');
     } finally {
       setIsUploading(false);
-      setUploadProgress(0);
     }
   }, [onUploadComplete]);
 
-  // Costruiamo dinamicamente il mapping "accept" partendo da acceptedFileTypes;
-  // se il consumer non specifica nulla manteniamo il default completo.
   const acceptMapping = useMemo<Record<string, string[]>>(() => {
     const defaultAccept: Record<string, string[]> = {
       'application/dicom': ['.dcm', '.DCM'],
@@ -65,29 +59,19 @@ export function ImageSeriesUpload({
   }, [acceptedFileTypes]);
 
   const dropzoneOptions: DropzoneProps = {
-    onDrop,
+    onDropAccepted: updateSelection,
+    onDropRejected: () => setFailure(`Choose up to ${maxFiles} supported files.`),
+    disabled: isUploading,
     maxFiles,
     multiple: true,
     accept: acceptMapping,
-
-    onDragEnter: undefined,
-    onDragOver: undefined,
-    onDragLeave: undefined
   };
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone(dropzoneOptions);
 
   const removeFile = (index: number) => {
-    const newFiles = [...uploadedFiles];
-    newFiles.splice(index, 1);
-    setUploadedFiles(newFiles);
-    onUploadComplete(newFiles);
+    void updateSelection(images.filter((_, i) => i !== index).map(image => image.file));
   };
-
-  // Calcoliamo lo stile della progress-bar in modo memoizzato, evitando inline literals.
-  const progressBarStyle = useMemo<React.CSSProperties>(() => ({
-    width: `${uploadProgress}%`,
-  }), [uploadProgress]);
 
   return (
     <div className="w-full space-y-4">
@@ -109,37 +93,26 @@ export function ImageSeriesUpload({
               : "Drag & drop image files here, or click to select"}
           </p>
           <p className="text-xs text-foreground/60">
-            Supports DICOM (.dcm) and PNG files
+            Supports DICOM (.dcm), PNG and NIfTI files
           </p>
         </div>
       </div>
 
+      {failure && <p role="alert" className="text-sm text-red-400">{failure}</p>}
       {isUploading && (
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <Loader2 className="h-4 w-4 animate-spin text-[#4cedff]" />
-            <span className="text-sm text-foreground/80">
-              Uploading... {Math.round(uploadProgress)}%
-            </span>
-          </div>
-          <div className="h-2 w-full bg-[#2D3848] rounded-full overflow-hidden">
-            
-            
-            <div
-              className="h-full bg-[#4cedff] transition-all duration-300"
-              style={progressBarStyle}
-            />
-          </div>
+        <div role="status" className="flex items-center gap-2 text-sm">
+          <Loader2 className="h-4 w-4 animate-spin text-[#4cedff]" />
+          Reading files locally…
         </div>
       )}
 
-      {uploadedFiles.length > 0 && (
+      {images.length > 0 && (
         <div className="space-y-2">
           <p className="text-sm font-medium text-foreground/80">
-            Uploaded Files ({uploadedFiles.length})
+            Selected files ({images.length})
           </p>
           <div className="max-h-60 overflow-y-auto space-y-2">
-            {uploadedFiles.map((file, index) => (
+            {images.map(({ file }, index) => (
               <div
                 key={`${file.name}-${index}`}
                 className="flex items-center justify-between p-2 bg-[#1b2237] rounded-md"
@@ -154,6 +127,7 @@ export function ImageSeriesUpload({
                   </span>
                 </div>
                 <button
+                  disabled={isUploading}
                   onClick={() => removeFile(index)}
                   className="p-1 hover:bg-[#2D3848] rounded-md text-foreground/60 hover:text-[#4cedff]"
                   aria-label={`Remove ${file.name}`}

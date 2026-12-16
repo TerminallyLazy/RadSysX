@@ -1,179 +1,85 @@
-"use client"
+"use client";
 
-import { useState, useCallback } from "react"
-import { CoreViewer } from '@/components/core/CoreViewer'
-import { type UiToolType } from "@/lib/utils/cornerstoneInit"
+import { useEffect, useEffectEvent, useState } from 'react';
+import { CoreViewer, type CoreViewerProps } from '@/components/core/CoreViewer';
+import { getCache, getImageLoader, getVolumeLoader } from '@/lib/utils/cornerstoneInit';
 
-// Tool type that matches the UI tools
-type ToolType = UiToolType;
-
-interface AdvancedViewerProps {
-  studyInstanceUID?: string;
-  seriesInstanceUID?: string;
-  wadoRsRoot?: string;
-  localFiles?: File[];
-  imageIds?: string[];
-  onError?: (error?: string) => void;
-  activeTool?: ToolType;
-  enableSync?: boolean;
-  // Sync logic props
-  loadSignal: boolean;
-  onReady: (viewportId: string) => void;
-  // Allow passing custom viewport IDs
+interface AdvancedViewerProps extends Pick<CoreViewerProps,
+  'imageIds' | 'onError' | 'activeTool' | 'enableSync' | 'loadSignal' | 'onReady'> {
   viewportIdPrefix?: string;
 }
 
-/**
- * AdvancedViewer - Multi-viewport 3D viewer using CoreViewer engine
- * Refactored from 735 lines to lightweight wrapper that eliminates redundancy
- */
+const planes = ['AXIAL', 'SAGITTAL', 'CORONAL', '3D'] as const;
+
 export function AdvancedViewer({
-  studyInstanceUID,
-  seriesInstanceUID,
-  wadoRsRoot,
-  localFiles,
-  imageIds,
-  onError,
-  activeTool = null,
-  enableSync = true,
-  // Sync logic props
-  loadSignal,
-  onReady,
-  viewportIdPrefix,
+  imageIds, onError, activeTool, enableSync = true, loadSignal, onReady, viewportIdPrefix = 'viewer',
 }: AdvancedViewerProps) {
-  const [error, setError] = useState<string | null>(null);
+  const [volume, setVolume] = useState<{ images: string[]; id?: string; preset?: string; error?: string }>();
+  const reportFailure = useEffectEvent((message: string) => onError?.(message));
 
-  // Use provided prefix or fall back to numbered IDs
-  const prefix = viewportIdPrefix || 'viewer';
+  useEffect(() => {
+    if (!loadSignal || !imageIds?.length) return;
+    const id = `cornerstoneStreamingImageVolume:${crypto.randomUUID()}`;
+    let cancelled = false;
+    let release: (() => void) | undefined;
 
-  // Viewport IDs for the three main views - using predictable IDs
-  const viewportIds = {
-    axial: `${prefix}_AXIAL`,
-    sagittal: `${prefix}_SAGITTAL`,
-    coronal: `${prefix}_CORONAL`,
-    volume3d: `${prefix}_3D`
-  };
-
-  // Error handling
-  const handleViewerError = useCallback((viewportId: string, error: string) => {
-    console.warn(`AdvancedViewer [${viewportId}]: ${error}`);
-    setError(error);
-    onError?.(error);
-  }, [onError]);
-
-  const handleImageLoaded = useCallback((viewportId: string, success: boolean) => {
-    console.log(`AdvancedViewer [${viewportId}]: Image loaded: ${success}`);
-    if (!success) {
-      setError(`Failed to load image in ${viewportId}`);
+    async function load(images: string[]) {
+      if (images.length < 3) throw new Error('Insufficient slices');
+      const [loader, cache, imageLoader] = await Promise.all([getVolumeLoader(), getCache(), getImageLoader()]);
+      // Local WADO-URI files have no separate metadata endpoint.
+      for (let i = 0; i < images.length; i += 8) {
+        if (cancelled) return;
+        await Promise.all(images.slice(i, i + 8).map(image => imageLoader.loadAndCacheImage(image)));
+      }
+      if (cancelled) return;
+      release = () => {
+        if (cache.getVolumeLoadObject(id)) cache.removeVolumeLoadObject(id);
+      };
+      const shared = await loader.createAndCacheVolume(id, { imageIds: images });
+      if (cancelled) return release();
+      shared.load();
+      const modality = shared.metadata.Modality;
+      const preset = modality === 'CT' || modality === 'MR' ? `${modality}-MIP` : undefined;
+      setVolume({ images, id, preset });
     }
-  }, []);
+    void load(imageIds).catch(() => {
+      release?.();
+      if (cancelled) return;
+      const message = imageIds.length < 3
+        ? 'Volume rendering requires at least three slices.'
+        : 'Could not create a volume from this series.';
+      setVolume({ images: imageIds, error: message });
+      reportFailure(message);
+    });
+    return () => {
+      cancelled = true;
+      release?.();
+    };
+  }, [loadSignal, imageIds]);
 
+  const selected = loadSignal && volume?.images === imageIds ? volume : undefined;
   return (
-    <div className="w-full h-full flex flex-col bg-black">
-      {/* Error display */}
-      {error && (
-        <div className="absolute top-4 left-1/2 transform -translate-x-1/2 z-50 bg-red-900 text-red-100 px-4 py-2 rounded-md">
-          {error}
+    <div className="relative grid h-full w-full grid-cols-2 grid-rows-2 gap-1 bg-black p-1">
+      {selected?.error && (
+        <div role="alert" className="absolute top-4 left-4 z-50 rounded bg-red-900 px-4 py-2 text-sm text-white">
+          {selected.error}
         </div>
       )}
-
-      {/* Multi-viewport layout */}
-      <div className="flex-grow grid grid-cols-2 grid-rows-2 gap-1 p-1">
-        {/* Axial viewport */}
-        <div className="relative">
-          <div className="absolute top-2 left-2 z-10 bg-black bg-opacity-70 text-white px-2 py-1 rounded text-xs">
-            Axial
-          </div>
-          <CoreViewer
-            mode="orthographic"
-            viewportId={viewportIds.axial}
-            imageIds={imageIds}
-            localFiles={localFiles}
-            activeTool={activeTool}
-            orientation="AXIAL"
-            enableSync={enableSync}
-            studyInstanceUID={studyInstanceUID}
-            seriesInstanceUID={seriesInstanceUID}
-            wadoRsRoot={wadoRsRoot}
-            onImageLoaded={(success) => handleImageLoaded('axial', success)}
-            onError={(error) => handleViewerError('axial', error)}
-            className="w-full h-full"
-            loadSignal={loadSignal}
-            onReady={onReady}
-          />
-        </div>
-
-        {/* Sagittal viewport */}
-        <div className="relative">
-          <div className="absolute top-2 left-2 z-10 bg-black bg-opacity-70 text-white px-2 py-1 rounded text-xs">
-            Sagittal
-          </div>
-          <CoreViewer
-            mode="orthographic"
-            viewportId={viewportIds.sagittal}
-            imageIds={imageIds}
-            localFiles={localFiles}
-            activeTool={activeTool}
-            orientation="SAGITTAL"
-            enableSync={enableSync}
-            studyInstanceUID={studyInstanceUID}
-            seriesInstanceUID={seriesInstanceUID}
-            wadoRsRoot={wadoRsRoot}
-            onImageLoaded={(success) => handleImageLoaded('sagittal', success)}
-            onError={(error) => handleViewerError('sagittal', error)}
-            className="w-full h-full"
-            loadSignal={loadSignal}
-            onReady={onReady}
-          />
-        </div>
-
-        {/* Coronal viewport */}
-        <div className="relative">
-          <div className="absolute top-2 left-2 z-10 bg-black bg-opacity-70 text-white px-2 py-1 rounded text-xs">
-            Coronal
-          </div>
-          <CoreViewer
-            mode="orthographic"
-            viewportId={viewportIds.coronal}
-            imageIds={imageIds}
-            localFiles={localFiles}
-            activeTool={activeTool}
-            orientation="CORONAL"
-            enableSync={enableSync}
-            studyInstanceUID={studyInstanceUID}
-            seriesInstanceUID={seriesInstanceUID}
-            wadoRsRoot={wadoRsRoot}
-            onImageLoaded={(success) => handleImageLoaded('coronal', success)}
-            onError={(error) => handleViewerError('coronal', error)}
-            className="w-full h-full"
-            loadSignal={loadSignal}
-            onReady={onReady}
-          />
-        </div>
-
-        {/* 3D Volume viewport */}
-        <div className="relative">
-          <div className="absolute top-2 left-2 z-10 bg-black bg-opacity-70 text-white px-2 py-1 rounded text-xs">
-            3D Volume
-          </div>
-          <CoreViewer
-            mode="volume3d"
-            viewportId={viewportIds.volume3d}
-            imageIds={imageIds}
-            localFiles={localFiles}
-            activeTool={activeTool}
-            enableSync={enableSync}
-            studyInstanceUID={studyInstanceUID}
-            seriesInstanceUID={seriesInstanceUID}
-            wadoRsRoot={wadoRsRoot}
-            onImageLoaded={(success) => handleImageLoaded('3d', success)}
-            onError={(error) => handleViewerError('3d', error)}
-            className="w-full h-full"
-            loadSignal={loadSignal}
-            onReady={onReady}
-          />
-        </div>
-      </div>
+      {planes.map(plane => (
+        <CoreViewer
+          key={plane}
+          mode={plane === '3D' ? 'volume3d' : 'multiplanar'}
+          viewportId={`${viewportIdPrefix}_${plane}`}
+          volumeId={selected?.id}
+          preset={plane === '3D' ? selected?.preset : undefined}
+          activeTool={activeTool}
+          orientation={plane === '3D' ? undefined : plane}
+          enableSync={enableSync && plane !== '3D'}
+          onError={onError}
+          loadSignal={loadSignal}
+          onReady={(id, ready) => onReady(plane === '3D' ? viewportIdPrefix : id, ready)}
+        />
+      ))}
     </div>
   );
-} 
+}

@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, lazy, Suspense } from 'react';
+import { useMemo, lazy, Suspense } from 'react';
 import { DicomViewer } from './DicomViewer';
-import { LoadedImage } from '@/lib/types';
+import type { LoadedImage } from '@/lib/types';
 import { ImageIcon, Loader2, AlertTriangle } from 'lucide-react';
-import { UiToolType } from '@/lib/utils/cornerstoneInit';
+import type { UiToolType } from '@/lib/utils/cornerstoneInit';
 
 // Error boundary fallback component for AdvancedViewer
 function AdvancedViewerFallback() {
@@ -53,13 +53,12 @@ interface ViewportManagerProps {
   activeTool?: Tool;
   // Props for sync logic
   loadSignal: boolean;
-  onReady: (viewportId: string) => void;
+  onReady: (viewportId: string, ready?: boolean) => void;
   viewportId: string;
 }
 
 export function ViewportManager({
   loadedImages,
-  currentImageIndex: _currentImageIndex, // eslint-disable-line @typescript-eslint/no-unused-vars
   onActivate,
   onToggleExpand,
   isActive,
@@ -71,98 +70,42 @@ export function ViewportManager({
   onReady,
   viewportId,
 }: ViewportManagerProps) {
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [advancedViewerError, setAdvancedViewerError] = useState(false);
-
-  // Prepare full imageIds list for the stack viewer.  CoreViewer will decide which index to display initially.
-  const imageIds = loadedImages?.map(img => img.imageId);
-  
-  const handleAdvancedViewerError = (errorMessage?: string) => {
-    const msg = errorMessage || '3D Viewer reported an error.';
-    console.warn('Advanced viewer error:', msg);
-    setAdvancedViewerError(true);
-    setLoadError(msg);
-    setTimeout(() => {
-      setLoadError(null);
-    }, 5000);
-  };
-
-  const isDisabled = !loadedImages?.length;
-
-  if (viewportType === 'VOLUME_3D') {
+  const imageIds = useMemo(() => loadedImages?.map(image => image.imageId), [loadedImages]);
+  if (!imageIds?.length) {
     return (
-      <div className="w-full h-full relative">
-        {isDisabled && (
-           <div className="w-full h-full flex items-center justify-center bg-gray-100 dark:bg-gray-800">
-            <div className="flex flex-col items-center gap-2 p-4 text-center">
-              <ImageIcon className="h-12 w-12 text-gray-400 dark:text-gray-500" />
-              <p className="text-sm text-gray-500 dark:text-gray-400">No image selected</p>
-              <p className="text-xs text-gray-400 dark:text-gray-500">Load a series to view images in this viewport.</p>
-            </div>
-          </div>
-        )}
-        {!isDisabled && (
-          <Suspense fallback={
-            <div className="w-full h-full flex items-center justify-center">
-              <div className="flex flex-col items-center gap-2">
-                <Loader2 className="h-8 w-8 animate-spin text-[#4cedff]" />
-                <p className="text-sm text-gray-500 dark:text-gray-400">Loading 3D Viewer...</p>
-              </div>
-            </div>
-          }>
-            {advancedViewerError ? (
-              <AdvancedViewerFallback />
-            ) : (
-              <AdvancedViewer
-                localFiles={loadedImages?.map(img => img.file)}
-                imageIds={imageIds}
-                onError={handleAdvancedViewerError}
-                activeTool={activeTool}
-                enableSync={true}
-                loadSignal={loadSignal}
-                onReady={onReady}
-                viewportIdPrefix={viewportId}
-              />
-            )}
-          </Suspense>
-        )}
-         {loadError && (
-          <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-200 px-4 py-2 rounded-md shadow-lg text-xs">
-            {loadError}
-          </div>
-        )}
-      </div>
-    );
-  } else {
-    const showPlaceholder = isDisabled;
-    return (
-      <div className="w-full h-full relative">
-        {showPlaceholder && (
-          <div className="w-full h-full flex items-center justify-center bg-gray-100 dark:bg-gray-800">
-            <div className="flex flex-col items-center gap-2 p-4 text-center">
-              <ImageIcon className="h-12 w-12 text-gray-400 dark:text-gray-500" />
-              <p className="text-sm text-gray-500 dark:text-gray-400">No image selected</p>
-              <p className="text-xs text-gray-400 dark:text-gray-500">Load a series to view images in this viewport.</p>
-            </div>
-          </div>
-        )}
-        {!showPlaceholder && (
-          <DicomViewer
-            imageIds={imageIds}
-            viewportType={viewportType}
-            isActive={isActive}
-            isExpanded={isExpanded}
-            onActivate={onActivate}
-            onToggleExpand={onToggleExpand}
-            onImageLoaded={() => {}}
-            activeTool={activeTool}
-            // Pass down sync props
-            loadSignal={loadSignal}
-            onReady={onReady}
-            viewportId={viewportId}
-          />
-        )}
+      <div className="flex h-full flex-col items-center justify-center gap-2 bg-gray-100 dark:bg-gray-800">
+        <ImageIcon className="h-12 w-12 text-gray-400 dark:text-gray-500" />
+        <p className="text-sm text-gray-500 dark:text-gray-400">No image selected</p>
+        <p className="text-xs text-gray-500 dark:text-gray-400">Load a series to view images in this viewport.</p>
       </div>
     );
   }
-} 
+  if (viewportType === 'VOLUME_3D') {
+    return (
+      <Suspense key={imageIds[0]} fallback={<Loader2 role="status" aria-label="Loading 3D viewer" className="animate-spin" />}>
+        <AdvancedViewer
+          imageIds={imageIds}
+          activeTool={activeTool}
+          loadSignal={loadSignal}
+          onReady={onReady}
+          viewportIdPrefix={viewportId}
+        />
+      </Suspense>
+    );
+  }
+  return (
+    <DicomViewer
+      key={imageIds[0]}
+      imageIds={imageIds}
+      viewportType={viewportType}
+      isActive={isActive}
+      isExpanded={isExpanded}
+      onActivate={onActivate}
+      onToggleExpand={onToggleExpand}
+      activeTool={activeTool}
+      loadSignal={loadSignal}
+      onReady={onReady}
+      viewportId={viewportId}
+    />
+  );
+}

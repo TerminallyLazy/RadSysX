@@ -14,6 +14,8 @@
 - Shared clinical browser contracts belong in `packages/clinical-web`, not duplicated here.
 - `env.ts` owns frontend-facing mode helpers and research-only Gemini key access.
 - Research API helpers must not become governed clinical clients.
+- Local research selection inspects at most 64 KiB for DICOM metadata. Unknown fields stay absent. DICOMDIR is an index, not a slice. Revoke object URLs for failed, superseded or unmounted selections.
+- Only a research build may call BioMedParse. Send prompts in the multipart body to the selected endpoint. Do not replay an upload to another backend on failure. Only link generated, named NPZ artifacts under that same endpoint.
 - The Open-i helper uses bounded native fetch requests. Classify known extensions locally and restrict header probes to the Open-i origin. Never log query data, remote errors or image metadata.
 - The legacy Gemini bridge in `hooks/researchSession.ts` runs only in research mode. Wait for the loopback server acknowledgment before streaming, cancel retries on disconnect and never log media, keys or provider errors.
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React from 'react';
+import { useMemo } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { CoreViewer } from '@/components/core/CoreViewer';
 import { type UiToolType } from '@/lib/utils/cornerstoneInit';
@@ -23,8 +23,7 @@ interface DicomViewerProps {
   // Sync logic props
   viewportId: string;
   loadSignal: boolean;
-  onReady: (viewportId: string) => void;
-  viewerIdSuffix?: string;
+  onReady: (viewportId: string, ready?: boolean) => void;
 }
 
 const cleanImageId = (imageId: string): string => {
@@ -50,9 +49,8 @@ export function DicomViewer({
   viewportId,
   loadSignal,
   onReady,
-  viewerIdSuffix 
 }: DicomViewerProps) {
-  const sanitizedImageIds = imageIds?.map(cleanImageId);
+  const sanitizedImageIds = useMemo(() => imageIds?.map(cleanImageId), [imageIds]);
 
   // Highlight active viewport
   const borderColor = isActive ? 'border-[#4cedff]' : 'border-gray-700';
@@ -82,15 +80,12 @@ export function DicomViewer({
       {/* CoreViewer */}
       <div className="flex-grow w-full h-full relative">
         <CoreViewer
-          mode="orthographic"
+          mode="stack"
           viewportId={viewportId}
           imageIds={sanitizedImageIds}
           activeTool={activeTool}
           orientation={viewportType}
           onImageLoaded={onImageLoaded}
-          onError={(error) => {
-            console.error(`DicomViewer [${viewportId}]: ${error}`);
-          }}
           className="w-full h-full"
           // Wire up sync logic
           loadSignal={loadSignal}

@@ -1,5 +1,5 @@
-import React from 'react';
-import { LoadedImage } from '@/lib/types';
+import type React from 'react';
+import type { LoadedImage } from '@/lib/types';
 
 export type ViewportLayout = "1x1" | "2x2" | "3x3";
 
@@ -77,10 +77,6 @@ export interface LeftToolbarProps extends ToolbarProps {
 }
 
 export interface RightPanelProps extends ToolbarProps {
-  csImageIds: string[];
-  setCsImageIds: React.Dispatch<React.SetStateAction<string[]>>;
-  blobUrls: string[];
-  setBlobUrls: React.Dispatch<React.SetStateAction<string[]>>;
   loadedImages: LoadedImage[];
   setLoadedImages: React.Dispatch<React.SetStateAction<LoadedImage[]>>;
   isSeriesLoaded: boolean;
