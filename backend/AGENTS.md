@@ -26,7 +26,7 @@
 ## Work Guidance
 
 - FastAPI lifespan recovers interrupted sessions and evidence reviews before research-only startup. Shutdown must run even on startup failure. Keep startup errors free of exception text.
-- Use async endpoints for I/O boundaries.
+- Use async endpoints for I/O boundaries. Offload synchronous local import, volume and DICOM reads from the event loop. Guard all local DICOMweb reads with the signed session and `study.read`. Return 404 while local imaging is disabled.
 - Keep clinical request/response schema in contracts, orchestration in services, persistence in repositories, and archive access behind adapters.
 - Avoid ad hoc `PYTHONPATH` or machine-local dependency shims; make imports and requirements reproducible.
 - Do not casually log PHI, DICOM tags, FHIR payloads, launch context, or identifiers.

@@ -6,6 +6,7 @@ import struct
 import zipfile
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
@@ -854,6 +855,96 @@ def test_local_imaging_import_links_multistudy_dicomdir_records(
     dicomdir_entry = next(file for file in manifest["files"] if file["format"] == "dicomdir")
     assert sorted(dicomdir_entry["localStudyInstanceUIDs"]) == sorted([study_uid_a, study_uid_b])
     assert dicomdir_entry["localStudyInstanceUID"] in {study_uid_a, study_uid_b}
+
+
+def test_local_dicomweb_enforces_signed_study_scope_before_access(monkeypatch) -> None:
+    browser = TestClient(app)
+    series = "/dicom-web/studies/1/series/2"
+    instance = f"{series}/instances/3"
+    paths = [
+        "/dicom-web/studies", "/dicom-web/studies/1/metadata", "/dicom-web/studies/1/series",
+        f"{series}/metadata", f"{series}/instances", instance,
+        f"{instance}/metadata", f"{instance}/bulkdata/7FE00010", f"{instance}/frames/1",
+    ]
+    monkeypatch.setattr(server_module.settings, "local_imaging_enabled", False)
+    assert browser.get(paths[0]).status_code == 404
+    monkeypatch.setattr(server_module.settings, "local_imaging_enabled", True)
+    for path in paths:
+        assert browser.get(path).status_code == 401, path
+    manager = server_module.session_manager
+    claims = manager.issue_for_username("demo-radiologist")
+    claims.scopes.clear()
+    browser.cookies.set(manager.cookie_name, manager.dumps(claims))
+    for path in paths + ["/api/local-imaging/studies/1/assets", "/api/local-imaging/studies/1/analysis"]:
+        assert browser.get(path).status_code == 403, path
+
+
+@pytest.mark.parametrize("syntax", ["ExplicitVRLittleEndian", "ImplicitVRLittleEndian", "DeflatedExplicitVRLittleEndian"])
+def test_local_dicomweb_batches_frames_and_defers_bulk_values(monkeypatch, tmp_path, syntax) -> None:
+    import pydicom
+
+    login()
+    monkeypatch.setattr(server_module.settings, "local_imaging_enabled", True)
+    monkeypatch.setattr(server_module.settings, "local_imaging_storage_dir", str(tmp_path))
+    dataset = pydicom.dcmread(BytesIO(make_test_dicom_bytes()))
+    dataset.file_meta.TransferSyntaxUID = getattr(pydicom.uid, syntax)
+    dataset.Rows = dataset.Columns = 64
+    dataset.NumberOfFrames = 2
+    first, second = b"\x11" * 4096, b"\x22" * 4096
+    dataset.PixelData = first + second
+    output = BytesIO()
+    dataset.save_as(output, enforce_file_format=True)
+    response = client.post("/api/local-imaging/import", files={"files": ("frames.dcm", output.getvalue(), "application/dicom")})
+    assert response.status_code == 200
+    study = f"/dicom-web/studies/{dataset.StudyInstanceUID}"
+    series = f"{study}/series/{dataset.SeriesInstanceUID}"
+    instance = f"{series}/instances/{dataset.SOPInstanceUID}"
+    importer = server_module.local_imaging_importer
+
+    with patch.object(importer, "_iter_manifests", wraps=importer._iter_manifests) as scans:
+        for path in ["/dicom-web/studies", f"{study}/series", f"{series}/instances"]:
+            with patch.object(pydicom.filereader, "read_deferred_data_element", side_effect=AssertionError("read pixel data")):
+                metadata = client.get(path)
+            assert metadata.status_code == 200
+            assert metadata.headers["cache-control"] == "no-store"
+            assert metadata.json()[0]["7FE00010"]["BulkDataURI"] == f"{instance}/bulkdata/7FE00010"
+            assert scans.call_count == 1
+            scans.reset_mock()
+
+        with patch.object(pydicom, "dcmread", wraps=pydicom.dcmread) as reads:
+            frames = client.get(f"{instance}/frames/2,1")
+        assert reads.call_count == scans.call_count == 1
+
+    assert frames.status_code == 200
+    assert frames.headers["cache-control"] == "no-store"
+    assert frames.content.index(second) < frames.content.index(first)
+    assert client.get(f"{instance}/frames/0").status_code == 400
+    assert client.get(f"{instance}/frames/1,,2").status_code == 400
+    assert client.get(f"{instance}/frames/1,3").status_code == 404
+    assert client.get(f"{instance}/bulkdata/invalid").status_code == 400
+    assert first + second in client.get(f"{instance}/bulkdata/7FE00010").content
+    monkeypatch.setattr(server_module.settings, "local_imaging_max_file_bytes", len(first))
+    assert client.get(f"{instance}/frames/1,2").status_code == 413
+
+
+def test_local_dicomweb_refuses_out_of_store_manifest_paths(monkeypatch, tmp_path) -> None:
+    login()
+    root = tmp_path / "store"
+    folder = root / "import-example"
+    folder.mkdir(parents=True)
+    outside = tmp_path / "outside.dcm"
+    outside.write_bytes(make_test_dicom_bytes())
+    (folder / "manifest.json").write_text(json.dumps({"files": [{
+        "format": "dicom", "studyInstanceUID": "1", "seriesInstanceUID": "2",
+        "sopInstanceUID": "3", "storedPath": str(outside),
+    }]}))
+    monkeypatch.setattr(server_module.settings, "local_imaging_enabled", True)
+    monkeypatch.setattr(server_module.settings, "local_imaging_storage_dir", str(root))
+    path = "/dicom-web/studies/1/series/2/instances/3"
+    for suffix in ["", "/metadata", "/frames/1", "/bulkdata/7FE00010"]:
+        response = client.get(path + suffix)
+        assert response.status_code == 404
+        assert "outside.dcm" not in response.text
 
 
 def test_local_dicomweb_serves_imported_dicom_metadata_and_frame(

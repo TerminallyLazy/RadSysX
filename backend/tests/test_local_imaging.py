@@ -143,3 +143,22 @@ def test_nrrd_limits_expansion_and_rejects_unrepresentable_dimensions(importer, 
     assert warnings
     assert "Mean intensity" not in {metric.label for metric in metrics}
     assert importer._parse_nrrd(header.replace(b"1 1 1", b"4294967296 4294967296 2")) is None
+
+
+def test_local_dicom_never_slices_encapsulated_pixels_as_raw_frames(importer, tmp_path, monkeypatch):
+    from pydicom.dataset import FileDataset, FileMetaDataset
+    from pydicom.encaps import encapsulate
+    from pydicom.uid import CTImageStorage, JPEGBaseline8Bit
+
+    meta = FileMetaDataset()
+    meta.TransferSyntaxUID = JPEGBaseline8Bit
+    meta.MediaStorageSOPClassUID = CTImageStorage
+    meta.MediaStorageSOPInstanceUID = "1.2.3.4"
+    dataset = FileDataset(None, {}, file_meta=meta, preamble=bytes(128))
+    dataset.PixelData = encapsulate([b"synthetic"])
+    path = tmp_path / "encapsulated.dcm"
+    dataset.save_as(path, enforce_file_format=True)
+    monkeypatch.setattr(importer, "_require_instance_path", lambda *args: path)
+    with pytest.raises(HTTPException) as exc_info:
+        importer.read_frames("1", "2", "3", [1])
+    assert exc_info.value.status_code == 415

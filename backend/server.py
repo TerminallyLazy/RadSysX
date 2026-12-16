@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """FastAPI entrypoint for RadSysX."""
 
-from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
@@ -414,14 +414,21 @@ def _require_session(request: Request) -> SessionClaims:
     return session
 
 
-def _require_local_dicomweb() -> None:
+def _require_study_read(request: Request) -> None:
+    if "study.read" not in _require_session(request).scopes:
+        raise HTTPException(status_code=403, detail="Study read access required.")
+
+
+async def _require_local_dicomweb(request: Request, response: Response) -> None:
     if not settings.local_imaging_enabled:
         raise HTTPException(status_code=404, detail="Local DICOMweb is not enabled for this runtime.")
+    _require_study_read(request)
+    response.headers["Cache-Control"] = "no-store"
 
 
 def _parse_frame_numbers(value: str) -> list[int]:
     try:
-        frame_numbers = [int(part) for part in value.split(",") if part.strip()]
+        frame_numbers = [int(part) for part in value.split(",")]
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Frame numbers must be integers.") from exc
     if not frame_numbers or any(frame_number < 1 for frame_number in frame_numbers):
@@ -431,16 +438,19 @@ def _parse_frame_numbers(value: str) -> list[int]:
 
 def _multipart_related_response(parts: list[bytes], content_type: str) -> Response:
     boundary = f"radsysx-local-{uuid4().hex}"
-    body = bytearray()
-    for part in parts:
-        body.extend(f"--{boundary}\r\n".encode("ascii"))
-        body.extend(f"Content-Type: {content_type}\r\n\r\n".encode("ascii"))
-        body.extend(part)
-        body.extend(b"\r\n")
-    body.extend(f"--{boundary}--\r\n".encode("ascii"))
-    return Response(
-        content=bytes(body),
+    header = f"--{boundary}\r\nContent-Type: {content_type}\r\n\r\n".encode("ascii")
+
+    async def content():
+        for part in parts:
+            yield header
+            yield part
+            yield b"\r\n"
+        yield f"--{boundary}--\r\n".encode("ascii")
+
+    return StreamingResponse(
+        content(),
         media_type=f'multipart/related; type="{content_type}"; boundary={boundary}',
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -572,7 +582,7 @@ async def import_local_imaging(
                 )
             )
 
-        result = local_imaging_importer.import_uploads(upload_parts)
+        result = await asyncio.to_thread(local_imaging_importer.import_uploads, upload_parts)
     finally:
         for upload in files:
             await upload.close()
@@ -601,8 +611,8 @@ async def get_local_imaging_study_assets(
     """Return safe local asset metadata and deterministic analysis hints for an imported study."""
     if not settings.local_imaging_enabled:
         raise HTTPException(status_code=403, detail="Local imaging import is disabled for this runtime.")
-    _require_session(http_request)
-    return local_imaging_importer.study_assets(study_uid)
+    _require_study_read(http_request)
+    return await asyncio.to_thread(local_imaging_importer.study_assets, study_uid)
 
 
 @app.get("/api/local-imaging/studies/{study_uid}/analysis")
@@ -613,8 +623,8 @@ async def get_local_imaging_study_analysis(
     """Return deterministic backend-side technical analysis for an imported local study."""
     if not settings.local_imaging_enabled:
         raise HTTPException(status_code=403, detail="Local imaging import is disabled for this runtime.")
-    _require_session(http_request)
-    return local_imaging_importer.study_analysis(study_uid)
+    _require_study_read(http_request)
+    return await asyncio.to_thread(local_imaging_importer.study_analysis, study_uid)
 
 
 @app.get("/api/local-imaging/studies/{study_uid}/assets/{asset_id}/preview")
@@ -628,8 +638,9 @@ async def get_local_imaging_asset_preview(
     """Return a backend-mediated local asset preview without exposing private storage paths."""
     if not settings.local_imaging_enabled:
         raise HTTPException(status_code=403, detail="Local imaging import is disabled for this runtime.")
-    _require_session(http_request)
-    preview = local_imaging_importer.preview_asset(
+    _require_study_read(http_request)
+    preview = await asyncio.to_thread(
+        local_imaging_importer.preview_asset,
         study_uid,
         asset_id,
         axis=axis,
@@ -642,112 +653,75 @@ async def get_local_imaging_asset_preview(
     )
 
 
-@app.get("/dicom-web/studies")
+local_dicomweb = APIRouter(prefix="/dicom-web/studies", dependencies=[Depends(_require_local_dicomweb)])
+
+
+@local_dicomweb.get("")
 async def local_dicomweb_search_studies(StudyInstanceUID: str | None = None):
     """Return DICOM JSON study metadata for local desktop imports."""
-    _require_local_dicomweb()
-    instances = local_imaging_importer.list_dicom_instances(study_instance_uid=StudyInstanceUID)
-    seen: set[str] = set()
-    studies: list[dict[str, Any]] = []
-    for instance in instances:
-        if instance.study_instance_uid in seen:
-            continue
-        seen.add(instance.study_instance_uid)
-        metadata = local_imaging_importer.dicom_json_metadata(
-            study_instance_uid=instance.study_instance_uid,
-            series_instance_uid=instance.series_instance_uid,
-            sop_instance_uid=instance.sop_instance_uid,
-        )
-        if metadata:
-            studies.append(metadata[0])
-    return studies
+    return await asyncio.to_thread(
+        local_imaging_importer.dicom_json_metadata, study_instance_uid=StudyInstanceUID, group_by="study",
+    )
 
 
-@app.get("/dicom-web/studies/{study_uid}/metadata")
+@local_dicomweb.get("/{study_uid}/metadata")
 async def local_dicomweb_study_metadata(study_uid: str):
     """Return local DICOM instance metadata for a study."""
-    _require_local_dicomweb()
-    return local_imaging_importer.dicom_json_metadata(study_instance_uid=study_uid)
+    return await asyncio.to_thread(local_imaging_importer.dicom_json_metadata, study_instance_uid=study_uid)
 
 
-@app.get("/dicom-web/studies/{study_uid}/series")
+@local_dicomweb.get("/{study_uid}/series")
 async def local_dicomweb_search_series(study_uid: str):
     """Return DICOM JSON series metadata for a local study."""
-    _require_local_dicomweb()
-    instances = local_imaging_importer.list_dicom_instances(study_instance_uid=study_uid)
-    seen: set[str] = set()
-    series: list[dict[str, Any]] = []
-    for instance in instances:
-        if instance.series_instance_uid in seen:
-            continue
-        seen.add(instance.series_instance_uid)
-        metadata = local_imaging_importer.dicom_json_metadata(
-            study_instance_uid=study_uid,
-            series_instance_uid=instance.series_instance_uid,
-            sop_instance_uid=instance.sop_instance_uid,
-        )
-        if metadata:
-            series.append(metadata[0])
-    return series
+    return await asyncio.to_thread(
+        local_imaging_importer.dicom_json_metadata, study_instance_uid=study_uid, group_by="series",
+    )
 
 
-@app.get("/dicom-web/studies/{study_uid}/series/{series_uid}/metadata")
+@local_dicomweb.get("/{study_uid}/series/{series_uid}/metadata")
+@local_dicomweb.get("/{study_uid}/series/{series_uid}/instances")
 async def local_dicomweb_series_metadata(study_uid: str, series_uid: str):
     """Return local DICOM instance metadata for a series."""
-    _require_local_dicomweb()
-    return local_imaging_importer.dicom_json_metadata(
-        study_instance_uid=study_uid,
-        series_instance_uid=series_uid,
+    return await asyncio.to_thread(
+        local_imaging_importer.dicom_json_metadata, study_instance_uid=study_uid, series_instance_uid=series_uid,
     )
 
 
-@app.get("/dicom-web/studies/{study_uid}/series/{series_uid}/instances")
-async def local_dicomweb_search_instances(study_uid: str, series_uid: str):
-    """Return DICOM JSON instance metadata for a local series."""
-    _require_local_dicomweb()
-    return local_imaging_importer.dicom_json_metadata(
-        study_instance_uid=study_uid,
-        series_instance_uid=series_uid,
-    )
-
-
-@app.get("/dicom-web/studies/{study_uid}/series/{series_uid}/instances/{sop_uid}/metadata")
+@local_dicomweb.get("/{study_uid}/series/{series_uid}/instances/{sop_uid}/metadata")
 async def local_dicomweb_instance_metadata(study_uid: str, series_uid: str, sop_uid: str):
     """Return DICOM JSON metadata for a local instance."""
-    _require_local_dicomweb()
-    return local_imaging_importer.dicom_json_metadata(
+    return await asyncio.to_thread(
+        local_imaging_importer.dicom_json_metadata,
         study_instance_uid=study_uid,
         series_instance_uid=series_uid,
         sop_instance_uid=sop_uid,
     )
 
 
-@app.get("/dicom-web/studies/{study_uid}/series/{series_uid}/instances/{sop_uid}")
+@local_dicomweb.get("/{study_uid}/series/{series_uid}/instances/{sop_uid}")
 async def local_dicomweb_instance(study_uid: str, series_uid: str, sop_uid: str):
     """Return a local DICOM instance as multipart WADO-RS content."""
-    _require_local_dicomweb()
-    payload = local_imaging_importer.read_dicom_instance(study_uid, series_uid, sop_uid)
+    payload = await asyncio.to_thread(local_imaging_importer.read_dicom_instance, study_uid, series_uid, sop_uid)
     return _multipart_related_response([payload], "application/dicom")
 
 
-@app.get("/dicom-web/studies/{study_uid}/series/{series_uid}/instances/{sop_uid}/bulkdata/{tag}")
+@local_dicomweb.get("/{study_uid}/series/{series_uid}/instances/{sop_uid}/bulkdata/{tag}")
 async def local_dicomweb_bulkdata(study_uid: str, series_uid: str, sop_uid: str, tag: str):
     """Return local binary bulk data for a DICOM element."""
-    _require_local_dicomweb()
-    payload = local_imaging_importer.read_bulk_data(study_uid, series_uid, sop_uid, tag)
+    payload = await asyncio.to_thread(local_imaging_importer.read_bulk_data, study_uid, series_uid, sop_uid, tag)
     return _multipart_related_response([payload], "application/octet-stream")
 
 
-@app.get("/dicom-web/studies/{study_uid}/series/{series_uid}/instances/{sop_uid}/frames/{frames}")
+@local_dicomweb.get("/{study_uid}/series/{series_uid}/instances/{sop_uid}/frames/{frames}")
 async def local_dicomweb_frames(study_uid: str, series_uid: str, sop_uid: str, frames: str):
     """Return local uncompressed frame bytes for a DICOM instance."""
-    _require_local_dicomweb()
-    frame_numbers = _parse_frame_numbers(frames)
-    payloads = [
-        local_imaging_importer.read_frame(study_uid, series_uid, sop_uid, frame_number)
-        for frame_number in frame_numbers
-    ]
+    payloads = await asyncio.to_thread(
+        local_imaging_importer.read_frames, study_uid, series_uid, sop_uid, _parse_frame_numbers(frames),
+    )
     return _multipart_related_response(payloads, "application/octet-stream")
+
+
+app.include_router(local_dicomweb)
 
 
 @app.get("/api/studies/{study_uid}/workspace")

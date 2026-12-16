@@ -16,10 +16,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from io import SEEK_END, BytesIO
 from pathlib import Path, PurePosixPath
+from typing import Literal
 from uuid import uuid4
 
 import pydicom
 from fastapi import HTTPException
+from pydicom.pixels.utils import get_expected_length
 from pydicom.tag import Tag
 
 from .config import ClinicalPlatformSettings
@@ -547,18 +549,25 @@ class LocalImagingImporter:
     def dicom_json_metadata(
         self,
         *,
-        study_instance_uid: str,
+        study_instance_uid: str | None = None,
         series_instance_uid: str | None = None,
         sop_instance_uid: str | None = None,
+        group_by: Literal["study", "series"] | None = None,
     ) -> list[dict]:
-        return [
-            self._dicom_json_for_instance(instance)
-            for instance in self.list_dicom_instances(
-                study_instance_uid=study_instance_uid,
-                series_instance_uid=series_instance_uid,
-                sop_instance_uid=sop_instance_uid,
-            )
-        ]
+        seen: set[str] = set()
+        metadata = []
+        for instance in self.list_dicom_instances(
+            study_instance_uid=study_instance_uid,
+            series_instance_uid=series_instance_uid,
+            sop_instance_uid=sop_instance_uid,
+        ):
+            if group_by:
+                key = instance.study_instance_uid if group_by == "study" else instance.series_instance_uid
+                if key in seen:
+                    continue
+                seen.add(key)
+            metadata.append(self._dicom_json_for_instance(instance))
+        return metadata
 
     def read_dicom_instance(
         self,
@@ -566,8 +575,8 @@ class LocalImagingImporter:
         series_instance_uid: str,
         sop_instance_uid: str,
     ) -> bytes:
-        instance = self._require_instance(study_instance_uid, series_instance_uid, sop_instance_uid)
-        return Path(instance.stored_path).read_bytes()
+        path = self._require_instance_path(study_instance_uid, series_instance_uid, sop_instance_uid)
+        return path.read_bytes()
 
     def read_bulk_data(
         self,
@@ -576,12 +585,11 @@ class LocalImagingImporter:
         sop_instance_uid: str,
         tag: str,
     ) -> bytes:
-        instance = self._require_instance(study_instance_uid, series_instance_uid, sop_instance_uid)
-        dataset = pydicom.dcmread(instance.stored_path, force=False)
-        try:
-            data_element = dataset.get(Tag(tag))
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail="Bulk data tag is invalid.") from exc
+        if not re.fullmatch(r"[a-fA-F0-9]{8}", tag):
+            raise HTTPException(status_code=400, detail="Bulk data tag is invalid.")
+        path = self._require_instance_path(study_instance_uid, series_instance_uid, sop_instance_uid)
+        dataset = pydicom.dcmread(path, defer_size=4096)
+        data_element = dataset.get(Tag(tag))
         if data_element is None:
             raise HTTPException(status_code=404, detail="Bulk data element was not found.")
         value = data_element.value
@@ -591,37 +599,51 @@ class LocalImagingImporter:
             return bytes(value)
         raise HTTPException(status_code=415, detail="Requested element is not binary bulk data.")
 
-    def read_frame(
+    def read_frames(
         self,
         study_instance_uid: str,
         series_instance_uid: str,
         sop_instance_uid: str,
-        frame_number: int,
-    ) -> bytes:
-        if frame_number < 1:
+        frame_numbers: list[int],
+    ) -> list[bytes]:
+        if not frame_numbers or min(frame_numbers) < 1:
             raise HTTPException(status_code=400, detail="Frame numbers are one-based.")
-        instance = self._require_instance(study_instance_uid, series_instance_uid, sop_instance_uid)
-        dataset = pydicom.dcmread(instance.stored_path, force=False)
-        pixel_data = getattr(dataset, "PixelData", None)
-        if pixel_data is None:
-            raise HTTPException(status_code=404, detail="Pixel data was not found for this instance.")
+        path = self._require_instance_path(study_instance_uid, series_instance_uid, sop_instance_uid)
+        with path.open("rb") as source:
+            dataset = pydicom.dcmread(source, defer_size=4096)
+            syntax = getattr(dataset.file_meta, "TransferSyntaxUID", None)
+            if syntax is None or not syntax.is_transfer_syntax:
+                raise HTTPException(status_code=415, detail="Unsupported local transfer syntax.")
+            if syntax.is_compressed:
+                raise HTTPException(status_code=415, detail="Compressed frame retrieval is not available locally.")
+            pixels = dataset.get_item(0x7FE00010, keep_deferred=True)
+            if pixels is None:
+                raise HTTPException(status_code=404, detail="Pixel data was not found for this instance.")
 
-        number_of_frames = int(getattr(dataset, "NumberOfFrames", 1) or 1)
-        if frame_number > number_of_frames:
-            raise HTTPException(status_code=404, detail="Frame was not found.")
+            count = int(getattr(dataset, "NumberOfFrames", 1) or 1)
+            if max(frame_numbers) > count:
+                raise HTTPException(status_code=404, detail="Frame was not found.")
+            frame_size = self._uncompressed_frame_size(dataset)
+            if frame_size is None or frame_size <= 0:
+                raise HTTPException(status_code=415, detail="Unsupported local frame layout.")
+            if len(frame_numbers) * frame_size > self._settings.local_imaging_max_file_bytes:
+                raise HTTPException(status_code=413, detail="Requested frames exceed the local size limit.")
+            if frame_size * count > pixels.length:
+                raise HTTPException(status_code=422, detail="Frame data is incomplete.")
 
-        frame_size = self._uncompressed_frame_size(dataset)
-        if frame_size is None:
-            if frame_number == 1:
-                return bytes(pixel_data)
-            raise HTTPException(status_code=415, detail="Compressed multi-frame retrieval is not available locally.")
-
-        start = (frame_number - 1) * frame_size
-        end = start + frame_size
-        frame = bytes(pixel_data[start:end])
-        if not frame:
-            raise HTTPException(status_code=404, detail="Frame data was not found.")
-        return frame
+            frames = []
+            for number in frame_numbers:
+                start = (number - 1) * frame_size
+                if syntax.is_deflated:
+                    # Deflated datasets use offsets in the inflated stream, not the file.
+                    frame = dataset.PixelData[start:start + frame_size]
+                else:
+                    source.seek(pixels.value_tell + start)
+                    frame = source.read(frame_size)
+                if len(frame) != frame_size:
+                    raise HTTPException(status_code=422, detail="Frame data is incomplete.")
+                frames.append(frame)
+            return frames
 
     def study_assets(self, study_instance_uid: str) -> LocalImagingStudyAssetsResponse:
         for manifest in self._iter_manifests():
@@ -1776,12 +1798,12 @@ class LocalImagingImporter:
             return None
         return resolved_path if resolved_path.is_file() else None
 
-    def _require_instance(
+    def _require_instance_path(
         self,
         study_instance_uid: str,
         series_instance_uid: str,
         sop_instance_uid: str,
-    ) -> LocalDicomInstance:
+    ) -> Path:
         instances = self.list_dicom_instances(
             study_instance_uid=study_instance_uid,
             series_instance_uid=series_instance_uid,
@@ -1789,13 +1811,16 @@ class LocalImagingImporter:
         )
         if not instances:
             raise HTTPException(status_code=404, detail="Local DICOM instance was not found.")
-        instance = instances[0]
-        if not Path(instance.stored_path).is_file():
+        return self._instance_path(instances[0])
+
+    def _instance_path(self, instance: LocalDicomInstance) -> Path:
+        path = self._stored_file_path_from_raw(instance.stored_path)
+        if path is None:
             raise HTTPException(status_code=404, detail="Local DICOM object is missing from storage.")
-        return instance
+        return path
 
     def _dicom_json_for_instance(self, instance: LocalDicomInstance) -> dict:
-        dataset = pydicom.dcmread(instance.stored_path, force=False)
+        dataset = pydicom.dcmread(self._instance_path(instance), defer_size=4096)
 
         def bulk_data_uri(data_element) -> str:
             tag = f"{data_element.tag.group:04X}{data_element.tag.element:04X}"
@@ -1805,11 +1830,19 @@ class LocalImagingImporter:
                 f"/instances/{instance.sop_instance_uid}/bulkdata/{tag}"
             )
 
+        # The JSON encoder would otherwise read the entire deferred value just to emit its URI.
+        pixels = dataset.get_item(0x7FE00010, keep_deferred=True)
+        if pixels is not None and pixels.value is None and pixels.length:
+            del dataset[pixels.tag]
+        else:
+            pixels = None
         metadata = dataset.to_json_dict(
             bulk_data_threshold=1,
             bulk_data_element_handler=bulk_data_uri,
             suppress_invalid_tags=True,
         )
+        if pixels is not None:
+            metadata["7FE00010"] = {"vr": pixels.VR or "OW", "BulkDataURI": bulk_data_uri(pixels)}
         transfer_syntax = getattr(getattr(dataset, "file_meta", None), "TransferSyntaxUID", None)
         if transfer_syntax:
             metadata["00020010"] = {"vr": "UI", "Value": [str(transfer_syntax)]}
@@ -2192,12 +2225,12 @@ class LocalImagingImporter:
     @staticmethod
     def _uncompressed_frame_size(dataset) -> int | None:
         try:
-            rows = int(dataset.Rows)
-            columns = int(dataset.Columns)
-            samples_per_pixel = int(getattr(dataset, "SamplesPerPixel", 1))
-            bits_allocated = int(dataset.BitsAllocated)
-        except Exception:
+            frames = int(getattr(dataset, "NumberOfFrames", 1) or 1)
+            bits = int(dataset.BitsAllocated)
+            if frames < 1 or bits < 1 or (bits != 1 and bits % 8):
+                return None
+            if bits == 1 and frames > 1 and get_expected_length(dataset, unit="pixels") // frames % 8:
+                return None
+            return get_expected_length(dataset) // frames
+        except (AttributeError, TypeError, ValueError):
             return None
-
-        bytes_per_sample = max(bits_allocated // 8, 1)
-        return rows * columns * samples_per_pixel * bytes_per_sample

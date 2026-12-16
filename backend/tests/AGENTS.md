@@ -17,7 +17,7 @@
 ## Work Guidance
 
 - Prefer focused tests near the contract being changed.
-- Expand coverage when touching shared clinical contracts, launch/session behavior, audit, DICOMweb, or persistence.
+- Expand coverage when touching shared clinical contracts, launch/session behavior, audit, DICOMweb, or persistence. Local DICOMweb coverage includes unauthenticated and insufficient-scope requests, private storage boundaries, deferred metadata reads, and frame order across transfer syntaxes.
 
 ## Verification
 

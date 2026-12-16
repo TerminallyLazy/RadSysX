@@ -153,7 +153,7 @@ Last updated: 2026-12-16
 - Do not put PHI-bearing launch context directly into viewer URLs.
 - SMART launches may use the standard opaque `iss`, `launch`, `client_id`, `code`, and `state` parameters on `/viewer/fhir-viewer`; do not add patient identifiers, FHIR payloads, or access tokens to that URL.
 - Use opaque launch tokens, then resolve server-side.
-- Do not write uploads into public static paths for clinical workflows.
+- Do not write uploads into public static paths for clinical workflows. Protect local DICOMweb reads with signed `study.read` authorization and no-store responses.
 - Do not log patient names, identifiers, DICOM tags, or FHIR payloads casually.
 - Keep AI execution server-side for governed workflows.
 - Treat `frontend/app/api/analyze` and `frontend/app/api/upload` as research-only.
