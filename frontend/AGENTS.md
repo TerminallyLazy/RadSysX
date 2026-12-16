@@ -22,12 +22,14 @@
 ## Work Guidance
 
 - Use existing TypeScript strict-mode patterns.
+- The shell uses React 19. Keep it independent of the pinned OHIF runtime. Run the ESLint CLI with the workspace flat config in `eslint.config.mjs`.
 - Keep clinical pages study-centric and backend-authoritative.
 - Keep research viewer components separate from clinical launch/worklist flow.
 - Do not send DICOM bytes directly from the browser to third-party AI services in `pilot` or `clinical`.
 
 ## Verification
 
+- `npm run lint --workspace frontend`
 - `npm run type-check --workspace frontend`
 - `npm run build --workspace frontend`
 

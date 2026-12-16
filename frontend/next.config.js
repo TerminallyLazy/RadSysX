@@ -1,7 +1,6 @@
 /* eslint-disable */
 /** @type {import('next').NextConfig} */
 const path = require('path');
-const { ProvidePlugin } = require('webpack');
 
 const frontendRoot = __dirname;
 const workspaceRoot = path.resolve(__dirname, '..');
@@ -47,7 +46,7 @@ const nextConfig = {
     },
   },
 
-  webpack: (config, { isServer }) => {
+  webpack: (config, { isServer, webpack }) => {
     // Resolve fs and other Node.js modules for dependencies
     config.resolve.fallback = {
       ...config.resolve.fallback,
@@ -88,7 +87,7 @@ const nextConfig = {
       // Add plugins for polyfills
       config.plugins = config.plugins || [];
       config.plugins.push(
-        new ProvidePlugin({
+        new webpack.ProvidePlugin({
           Buffer: ['buffer', 'Buffer'],
           process: 'process/browser',
         })

@@ -19,6 +19,7 @@
 - Follow existing component style and Tailwind conventions.
 - Use existing UI primitives before inventing new ones.
 - Keep fixed-format viewer controls dimensionally stable across mobile and desktop.
+- The research media panel passes its DOM ref to React Draggable, uses CSS for expansion, and constrains its position on drag and window resize.
 
 ## Verification
 

@@ -41,7 +41,7 @@ Last updated: 2026-12-16
 
 ## Bootstrap
 
-- Use Node.js 24+ and Git for the security-patched OHIF source build. The root npm lockfile owns RadSysX dependencies; `viewer/ohif-build/pnpm-lock.yaml` owns the separate pinned upstream build.
+- Use Node.js 24+ (root `.nvmrc`) and Git. The root npm lockfile owns RadSysX and the React 19 shell. `viewer/ohif-build/pnpm-lock.yaml` owns the pinned upstream OHIF build including its React runtime.
 
 - Clinical-first local bootstrap:
   - `python3 -m venv .venv`
@@ -189,6 +189,7 @@ Last updated: 2026-12-16
   - `npm run desktop:smoke:picker-import`
   - `npm run desktop:smoke:ui-import`
   - `npm run desktop:smoke:viewer-launch`
+  - `npm run lint --workspace frontend`
   - `npm run type-check --workspace frontend`
   - `npm run build --workspace frontend`
   - `npm run type-check --workspace viewer`

@@ -6,7 +6,7 @@ Own the pinned OHIF source-build inputs: upstream commit, source patch, pnpm wor
 
 ## Contracts
 
-- Keep the OHIF version aligned with `viewer/package.json`.
+- Pin the OHIF commit and version in `source.json`. Both must match the checkout, including the version in `platform/app/package.json`. Do not install a second copy of `@ohif/app` through npm.
 - Build browser code from the pinned source with the patched dependencies; never fall back to the npm package's prebuilt `dist`.
 - No advisory suppressions. Exclude upstream documentation, CLI, Cypress, and rsbuild tooling that the production Rspack build does not use.
 - Keep replacements explicit: `validate.js` uses the Social Tables security fork, and the ITK download utility uses the maintained XhmikosR decompressor.

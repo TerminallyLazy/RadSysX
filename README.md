@@ -255,7 +255,7 @@ Operational guidance:
 
 - Python 3.12 for desktop AI and legacy research, with a separate virtual environment for each
 - Python 3.13 is acceptable for the clinical bootstrap path only
-- Node.js 24+
+- Node.js 24+ (see the root `.nvmrc`) and Git
 - npm
 - Docker Engine with Compose plugin if you want the one-origin stack
 
@@ -270,7 +270,7 @@ npm install --legacy-peer-deps
 ```
 
 Use `.venv` for clinical and desktop dependencies. Keep legacy research in `.venv-research` because its agent and transport pins differ.
-Node dependencies should be installed from the repo root so the workspace-managed root `package-lock.json` remains authoritative.
+Install Node dependencies from the repo root. The root `package-lock.json` covers the React 19 shell, Electron, and the RadSysX viewer tools. OHIF uses its own pinned React runtime. Run `npm run lint --workspace frontend` and `npm run type-check` to check the web code.
 `backend/requirements-clinical.txt` is the governed clinical bootstrap set. `backend/requirements.txt` remains the broader research/agent dependency set and may carry tighter interpreter constraints than the clinical slice.
 
 The FHIR/SMART data-source slice is pinned in `viewer/vendor/ohif-fhir-viewer/UPSTREAM.md`. The first OHIF build fetches pinned source and dependencies. Later builds can reuse the matching local cache.

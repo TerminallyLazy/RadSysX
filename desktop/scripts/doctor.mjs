@@ -128,9 +128,13 @@ function venvPythonPath() {
 
 function checkNodeDependencies() {
   try {
-    for (const [workspace, dependency] of [["desktop", "electron"], ["desktop", "@openai/codex"], ["frontend", "next"], ["viewer", "@ohif/app"]]) {
+    for (const [workspace, dependency] of [
+      ["desktop", "electron"], ["desktop", "@openai/codex/package.json"],
+      ["frontend", "next"],
+      ["viewer", "webpack"], ["viewer", "dcmjs"], ["viewer", "pnpm"],
+    ]) {
       const workspaceRequire = createRequire(path.join(workspaceRoot, workspace, "package.json"));
-      workspaceRequire.resolve(`${dependency}/package.json`);
+      workspaceRequire.resolve(dependency);
     }
     pass("Workspace Node dependencies are installed.");
     return;

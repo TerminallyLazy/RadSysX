@@ -385,7 +385,7 @@ async function startDesktopRuntime() {
     RADSYSX_AI_KEY_STORE_DIR: path.join(fs.realpathSync(tmpRoot), ".ai-secrets"),
     RADSYSX_SESSION_COOKIE_SECURE: "false",
     RADSYSX_DESKTOP_ALLOW_TEST_SHUTDOWN: "1",
-    RADSYSX_DESKTOP_SMOKE_HIDDEN: studyExplorationSmoke ? "1" : "0",
+    RADSYSX_DESKTOP_SMOKE_HIDDEN: studyExplorationSmoke ? "1" : process.env.RADSYSX_DESKTOP_SMOKE_HIDDEN ?? "0",
     RADSYSX_DESKTOP_REBUILD_FRONTEND: process.env.RADSYSX_DESKTOP_REBUILD_FRONTEND ?? "1",
     ...(aiViewerSmoke || audioPlaybackSmoke || visionSmoke ? {
       RADSYSX_APP_MODE: "pilot", RADSYSX_AI_ENABLED: "true", RADSYSX_GEMINI_API_KEY: "synthetic-unused-key",

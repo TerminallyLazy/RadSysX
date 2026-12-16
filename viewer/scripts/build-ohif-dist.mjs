@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const webpack = require(["web", "pack"].join(""));
+const webpack = require("webpack");
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const viewerRoot = path.resolve(__dirname, "..");
@@ -42,7 +42,12 @@ await buildFhirDataSourceBundle();
 await buildLiveRuntime(distRoot);
 copyWorkspaceFile(["RadSysX-Logo.png"], "radsysx-logo.png");
 copyWorkspaceFile(["RadSysX-Logo-Light.png"], "radsysx-logo-light.png");
-copyWorkspaceAsset(["react", "umd", "react.production.min.js"], "react.production.min.js");
+// The OHIF extensions need the same React UMD build as the pinned viewer.
+const reactRoot = path.dirname(require.resolve("react/package.json", { paths: [sourceDist] }));
+fs.copyFileSync(
+  path.join(reactRoot, "umd", "react.production.min.js"),
+  path.join(distRoot, "react.production.min.js"),
+);
 writeAppConfig();
 patchIndexHtml();
 patchRuntimePublicPath();
@@ -56,17 +61,6 @@ function copyViewerAsset(fileName) {
     path.join(viewerRoot, "assets", fileName),
     path.join(distRoot, fileName),
   );
-}
-
-function copyWorkspaceAsset(relativeParts, outputName) {
-  const packageRoot = path.dirname(require.resolve(`${relativeParts[0]}/package.json`, {
-    paths: [path.join(workspaceRoot, "frontend")],
-  }));
-  const assetPath = path.join(packageRoot, ...relativeParts.slice(1));
-  if (!fs.existsSync(assetPath)) {
-    throw new Error(`Required viewer asset was not found: ${assetPath}`);
-  }
-  fs.copyFileSync(assetPath, path.join(distRoot, outputName));
 }
 
 function copyWorkspaceFile(relativeParts, outputName) {

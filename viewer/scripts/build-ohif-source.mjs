@@ -40,8 +40,6 @@ function pnpm(args) {
 }
 
 export function buildOhifSource() {
-  const version = JSON.parse(fs.readFileSync(path.join(viewerRoot, 'package.json'), 'utf8')).dependencies['@ohif/app'];
-  if (version !== source.version) throw new Error('Update the pinned OHIF source inputs with the viewer dependency.');
   const fingerprint = ohifBuildFingerprint();
   let stamp;
   try { stamp = JSON.parse(fs.readFileSync(stampPath, 'utf8')); } catch { /* First build. */ }
@@ -58,6 +56,10 @@ export function buildOhifSource() {
   }
   const head = run('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: 'pipe' }).stdout.trim();
   if (head !== source.commit) throw new Error('OHIF cache does not match the pinned source commit.');
+  const app = JSON.parse(fs.readFileSync(path.join(sourceRoot, 'platform', 'app', 'package.json'), 'utf8'));
+  if (app.name !== '@ohif/app' || app.version !== source.version) {
+    throw new Error('OHIF source version does not match the pinned build inputs.');
+  }
   for (const name of ['source.patch', 'study-tools.patch']) {
     const patch = path.join(inputs, name);
     const alreadyApplied = spawnSync('git', ['apply', '--reverse', '--check', patch], { cwd: sourceRoot, stdio: 'pipe' }).status === 0;

@@ -11,6 +11,21 @@ const receipt = JSON.parse(fs.readFileSync(path.join(viewerRoot, 'dist', 'radsys
 assert.equal(receipt.fingerprint, ohifBuildFingerprint(), 'viewer must match the security build inputs');
 const sourceRoot = path.join(viewerRoot, '.cache', `ohif-${receipt.commit}`);
 const require = createRequire(path.join(sourceRoot, 'platform', 'app', 'package.json'));
+const reactRoot = path.dirname(require.resolve('react/package.json'));
+assert.deepEqual(
+  fs.readFileSync(path.join(viewerRoot, 'dist', 'react.production.min.js')),
+  fs.readFileSync(path.join(reactRoot, 'umd', 'react.production.min.js')),
+  'viewer extensions must use the pinned OHIF React build',
+);
+// OHIF initializes browser language detection before it can render a viewport.
+const detector = new (require('i18next-browser-languagedetector'))();
+detector.addDetector({ name: 'synthetic', lookup: () => 'en-US' });
+const i18n = require('i18next').createInstance();
+await i18n.use(detector).init({
+  detection: { order: ['synthetic'], caches: [] },
+  resources: { 'en-US': { translation: { local: 'Local files' } } },
+});
+assert.equal(i18n.t('local'), 'Local files');
 const queryString = (await import(require.resolve('query-string'))).default;
 assert.equal(queryString.parse('name=synthetic%20value').name, 'synthetic value');
 assert.equal(queryString.parse('path=%2Fviewer%2Flocal').path, '/viewer/local');

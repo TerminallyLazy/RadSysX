@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useCallback, useRef, useEffect } from 'react';
-import Draggable, { type DraggableEventHandler, type DraggableProps } from 'react-draggable';
+import { useState, useCallback, useRef, useEffect } from 'react';
+import Draggable, { type ControlPosition } from 'react-draggable';
 import { Play, Pause, Mic, Monitor, Video, X, Trash2, ChevronUp, ChevronDown, Maximize2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useGemini } from './Providers';
@@ -16,168 +16,47 @@ interface LogEntry {
   message: string;
 }
 
-const DraggablePanel = Draggable as unknown as React.ComponentType<Partial<DraggableProps>>;
+const panelWidth = 320;
+const padding = 16;
+
+function fitPanel(position: ControlPosition | null, height: number) {
+  const maxX = window.innerWidth - panelWidth - padding;
+  const maxY = window.innerHeight - height - padding;
+  return {
+    x: Math.max(padding, Math.min(position?.x ?? (window.innerWidth - panelWidth) / 2, maxX)),
+    y: Math.max(padding, Math.min(position?.y ?? maxY, maxY)),
+  };
+}
 
 export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
-  // Panel state
-  const [panelSize, setPanelSize] = useState({ width: 320, height: 300 });
-  const [isResizing, setIsResizing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [position, setPosition] = useState({ x: 0, y: 0 }); // Initialize with safe defaults
-  const [actualHeight, setActualHeight] = useState(100);
-  const [isInitialized, setIsInitialized] = useState(false);
-  const [isTransitioning, setIsTransitioning] = useState(false);
-  const transitionRafRef = useRef<number>();
-  const transitionTimeoutRef = useRef<NodeJS.Timeout>();
-
-  // Log state
+  const [position, setPosition] = useState<ControlPosition | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [isLogExpanded, setIsLogExpanded] = useState(true);
   const [isLogMaximized, setIsLogMaximized] = useState(false);
+  const height = isLogExpanded ? 300 : 100;
 
-  const calculateBounds = useCallback(() => {
-    // Guard against SSR
-    if (typeof window === 'undefined') {
-      return { maxX: 0, maxY: 0, padding: 16 };
-    }
-    
-    const currentHeight = isLogExpanded ? panelSize.height : 100;
-    const padding = 16;
-    return {
-      maxX: window.innerWidth - (panelSize.width + padding),
-      maxY: window.innerHeight - (currentHeight + padding),
-      padding
+  useEffect(() => {
+    const fit = () => setPosition(previous => fitPanel(previous, height));
+    const frame = requestAnimationFrame(fit);
+    window.addEventListener('resize', fit);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('resize', fit);
     };
-  }, [isLogExpanded, panelSize.width, panelSize.height]);
-
-  const handleDragStart = useCallback(() => {
-    setIsDragging(true);
-  }, []);
-
-  const handleDrag: DraggableEventHandler = useCallback((e, data) => {
-    e.preventDefault();
-    const { maxX, maxY, padding } = calculateBounds();
-    
-    requestAnimationFrame(() => {
-      setPosition({
-        x: Math.min(Math.max(data.x, padding), maxX),
-        y: Math.min(Math.max(data.y, padding), maxY)
-      });
-    });
-  }, [calculateBounds]);
-
-  const handleDragStop = useCallback(() => {
-    setIsDragging(false);
-    const { maxX, maxY, padding } = calculateBounds();
-    
-    requestAnimationFrame(() => {
-      setPosition(prev => ({
-        x: Math.min(Math.max(prev.x, padding), maxX),
-        y: Math.min(Math.max(prev.y, padding), maxY)
-      }));
-    });
-  }, [calculateBounds]);
-
-  const handleHeightTransition = useCallback(() => {
-    if (transitionRafRef.current) {
-      cancelAnimationFrame(transitionRafRef.current);
-    }
-    if (transitionTimeoutRef.current) {
-      clearTimeout(transitionTimeoutRef.current);
-    }
-
-    setIsTransitioning(true);
-    const newHeight = isLogExpanded ? panelSize.height : 100;
-    
-    transitionRafRef.current = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        setActualHeight(newHeight);
-        const { maxY, padding } = calculateBounds();
-        
-        setPosition(prev => ({
-          x: prev.x,
-          y: Math.min(prev.y, maxY)
-        }));
-      });
-    });
-
-    transitionTimeoutRef.current = setTimeout(() => {
-      setIsTransitioning(false);
-    }, 300);
-  }, [isLogExpanded, panelSize.height, calculateBounds]);
+  }, [height]);
 
   // Media state
   const [activeButton, setActiveButton] = useState<string | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
 
   // Refs
-  const nodeRef = useRef(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const processorNodeRef = useRef<ScriptProcessorNode | null>(null);
   const logContainerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const resizeRef = useRef<HTMLDivElement>(null);
 
-  // Gemini connection
   const { isConnected, isConnecting, connect, disconnect, sendAudioChunk } = useGemini();
-
-
-  // Initialize position and handle window resize
-  useEffect(() => {
-    // Only run on client side
-    if (typeof window === 'undefined') return;
-    
-    if (!isInitialized) {
-      const { maxY, padding } = calculateBounds();
-      const initialX = window.innerWidth / 2 - panelSize.width / 2;
-      const initialY = window.innerHeight - (isLogExpanded ? panelSize.height : 100) - padding;
-      setPosition({ x: initialX, y: initialY });
-      setIsInitialized(true);
-    }
-
-    let rafId: number;
-    let resizeTimeout: NodeJS.Timeout;
-
-    const handleResize = () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      if (resizeTimeout) clearTimeout(resizeTimeout);
-
-      resizeTimeout = setTimeout(() => {
-        rafId = requestAnimationFrame(() => {
-          const { maxY, padding } = calculateBounds();
-          setPosition(prev => ({
-            x: Math.min(Math.max(prev.x, padding), window.innerWidth - padding),
-            y: Math.min(Math.max(prev.y, padding), maxY)
-          }));
-        });
-      }, 100);
-    };
-
-    window.addEventListener('resize', handleResize);
-    
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      if (rafId) cancelAnimationFrame(rafId);
-      if (resizeTimeout) clearTimeout(resizeTimeout);
-    };
-  }, [calculateBounds, isInitialized, panelSize, isLogExpanded]);
-
-  // Cleanup transition animations on unmount
-  useEffect(() => {
-    return () => {
-      if (transitionRafRef.current) {
-        cancelAnimationFrame(transitionRafRef.current);
-      }
-      if (transitionTimeoutRef.current) {
-        clearTimeout(transitionTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  // Update height when log state changes
-  useEffect(() => {
-    handleHeightTransition();
-  }, [isLogExpanded, handleHeightTransition]);
 
   const addLog = useCallback((type: LogEntry['type'], message: string) => {
     setLogs(prev => [...prev, { timestamp: new Date(), type, message }]);
@@ -363,59 +242,30 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
     };
   }, [addLog]);
 
-  const handleResizeStart = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    setIsResizing(true);
-    
-    const startX = e.pageX;
-    const startY = e.pageY;
-    const startWidth = panelSize.width;
-    const startHeight = panelSize.height;
-    
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isResizing) return;
-      
-      const newWidth = Math.max(400, startWidth + (e.pageX - startX));
-      const newHeight = Math.max(400, startHeight + (e.pageY - startY));
-      
-      setPanelSize({ width: newWidth, height: newHeight });
-    };
-    
-    const handleMouseUp = () => {
-      setIsResizing(false);
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
-    };
-    
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
-  }, [isResizing, panelSize]);
-
   return (
     <>
-      <DraggablePanel
+      <Draggable
         nodeRef={panelRef}
-        position={position}
-        onStart={handleDragStart}
-        onDrag={handleDrag}
-        onStop={handleDragStop}
+        position={position ?? { x: 0, y: 0 }}
+        onStart={() => setIsDragging(true)}
+        onDrag={(_, data) => setPosition(fitPanel(data, height))}
+        onStop={() => setIsDragging(false)}
         handle=".handle"
-        disabled={isResizing || isTransitioning}
-        scale={1}
-        positionOffset={{ x: 0, y: 0 }}
+        cancel="button"
       >
         <div 
           ref={panelRef}
           className={cn(
-            "absolute bg-white dark:bg-[#1b2237] rounded-lg shadow-lg border border-[#e4e7ec] dark:border-[#2D3848] p-3",
+            "fixed left-0 top-0 bg-white dark:bg-[#1b2237] rounded-lg shadow-lg border border-[#e4e7ec] dark:border-[#2D3848] p-3",
             "transition-all duration-300 ease-out will-change-transform",
             isDragging && "cursor-grabbing shadow-2xl scale-[1.02] border-[#4cedff]/50",
             isLogExpanded ? "shadow-lg" : "shadow-md",
-            isTransitioning && "pointer-events-none"
           )}
           style={{
-            width: `${panelSize.width}px`,
-            height: `${actualHeight}px`,
+            width: panelWidth,
+            maxWidth: 'calc(100vw - 32px)',
+            height,
+            visibility: position ? 'visible' : 'hidden',
             zIndex: 9999,
             touchAction: 'none',
             transform: `translate3d(0,0,0) scale(${isDragging ? 1.02 : 1})`,
@@ -454,18 +304,19 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
                  isConnected ? "Connected" : "Disconnected"}
               </span>
             </div>
-            {/* {onClose && (
+            {onClose && (
               <button
                 onClick={onClose}
                 className={cn(
                   "p-1 rounded hover:bg-gray-100 dark:hover:bg-[#374357] text-gray-500 dark:text-foreground/60",
                   "transition-colors duration-150 ease-in-out"
                 )}
+                aria-label="Close media panel"
                 title="Close Panel"
               >
                 <X className="h-4 w-4" />
               </button>
-            )} */}
+            )}
           </div>
 
           <div className="flex justify-center gap-2 mb-2">
@@ -654,26 +505,8 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
             </div>
           </div>
 
-          {/* Resize handle - only show when expanded */}
-          {isLogExpanded && (
-            <div
-              ref={resizeRef}
-              className={cn(
-                "absolute bottom-0 right-0 w-4 h-4 cursor-se-resize z-50",
-                "transition-all duration-150 ease-in-out",
-                isResizing && "scale-110",
-                "hover:opacity-80"
-              )}
-              // onMouseDown={handleResizeStart}
-              // style={{
-              //   background: 'linear-gradient(135deg, transparent 50%, #4cedff 50%)',
-              //   borderBottomRightRadius: '0.5rem',
-              //   boxShadow: isResizing ? '0 0 10px rgba(76,237,255,0.4)' : 'none',
-              // }}
-            />
-          )}
         </div>
-      </DraggablePanel>
+      </Draggable>
 
       {/* Maximized Event Log Modal */}
       {isLogMaximized && (

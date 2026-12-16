@@ -82,6 +82,9 @@
 
 ## Verification
 
+- Doctor resolves the RadSysX viewer build tools from the viewer workspace. The separate OHIF source checkout and its React runtime are validated by the viewer build.
+- Set `RADSYSX_DESKTOP_SMOKE_HIDDEN=1` for UI import smokes on a graphical host without foregrounding the test window. The hidden mode requires the test shutdown flag.
+
 - `npm run test:live --workspace @radsysx/desktop`
 - `npm run smoke:ai-live --workspace @radsysx/desktop`
 - `npm run desktop:doctor`
