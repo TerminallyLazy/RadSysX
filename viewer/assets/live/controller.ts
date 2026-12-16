@@ -722,6 +722,7 @@ export class LiveController {
     finally { this.credentialsBusy = false; this.emit(); }
   }
   async showCredentials(): Promise<void> {
+    if (this.sharing) void this.stopSharing();
     this.credentialsOpen = true; this.emit();
     await Promise.all([this.loadCredentials(), this.loadResearchSettings()]);
     await this.subscription.refresh();

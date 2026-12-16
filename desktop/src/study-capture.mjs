@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID, createHash } from 'node:crypto';
-import { assertDesktopSender, validatedRectangle } from './live-capture.mjs';
-const LEASE_MS = 15000;
+import { assertDesktopSender, captureCrop, LEASE_MS, startCaptureLease, validatedRectangle } from './live-capture.mjs';
 const TOKEN = /^[A-Za-z0-9._:-]{1,200}$/;
 const same = isDeepStrictEqual;
 function strict(value, keys) {
@@ -62,9 +61,11 @@ export class StudyCapture {
   async start(event,input) {
     strict(input,['sessionId','taskId','binding']);token(input.sessionId);token(input.taskId);
     strict(input.binding,['rendererId','epoch','contextVersion','revision','studyId','seriesIds']);
-    const {surface}=await this.validate(event,input);
-    const lease={...structuredClone(input),leaseId:randomUUID(),expiresAt:this.now()+LEASE_MS,pending:false,surface};
-    this.leases.set(event.sender.id,lease);return {leaseId:lease.leaseId,expiresAt:lease.expiresAt};
+    this.sender(event);
+    return startCaptureLease(this.leases,event.sender.id,this.now,async () => {
+      const {surface}=await this.validate(event,input);
+      return {...structuredClone(input),surface};
+    });
   }
   stop(event,input={}) {
     this.sender(event,false);strict(input,['leaseId']);
@@ -76,7 +77,7 @@ export class StudyCapture {
     if(!['workspace','panes'].includes(input.kind) || !Array.isArray(input.viewportIds) || input.viewportIds.length>8 || new Set(input.viewportIds).size!==input.viewportIds.length)throw new Error('Invalid study capture selection.');
     input.viewportIds.forEach(token);
     const lease=this.leases.get(event.sender.id);
-    const check=()=>{this.sender(event);if(this.leases.get(event.sender.id)!==lease || !lease || lease.expiresAt<=this.now())throw new Error('Study capture has stopped.');};
+    const check=()=>{this.sender(event);if(this.leases.get(event.sender.id)!==lease || lease?.leaseId!==input.leaseId || lease.expiresAt<=this.now())throw new Error('Study capture has stopped.');};
     check();if(lease.pending)throw new Error('Study capture is already running.');lease.pending=true;
     try {
       const {task,surface}=await this.validate(event,lease);check();
@@ -91,11 +92,11 @@ export class StudyCapture {
       const images=[];let bytes=0;
       for(const region of regions) {
         check();const zoom=event.sender.getZoomFactor?.()??1;
-        if(!Number.isFinite(zoom)||zoom<=0||zoom>10)throw new Error('Invalid viewer zoom.');
         const clipped=validatedRectangle(region.rect,region.rect,surface.bounds);
-        const crop=Object.fromEntries(Object.entries(clipped).map(([key,value])=>[key,Math.round(value*zoom)]));
+        const crop=captureCrop(clipped,zoom);
         let picture=await event.sender.capturePage(crop);check();
         const after=await this.validate(event,lease);check();
+        if((event.sender.getZoomFactor?.()??1)!==zoom)throw new Error('Viewer zoom changed during capture.');
         if(!same(after.surface,surface) || !(after.task.actions.some(a=>a.operationId===input.operationId && a.kind==='observe' && a.status==='claimed')))throw new Error('The reading view changed during capture.');
         if(picture.isEmpty())throw new Error('The reading view did not produce an image.');
         const original=picture.getSize();
@@ -111,7 +112,10 @@ export class StudyCapture {
           presentation:region.presentation??{},capturedAt:new Date(this.now()).toISOString(),sha256:createHash('sha256').update(jpeg).digest('hex')});
       }
       check();lease.expiresAt=this.now()+LEASE_MS;return {images,failures:[]};
-    } catch {this.revoke(event.sender);throw new Error('Study capture failed or the shared view changed.');}
+    } catch {
+      if(this.leases.get(event.sender.id)===lease)this.revoke(event.sender);
+      throw new Error('Study capture failed or the shared view changed.');
+    }
     finally {lease.pending=false;}
   }
 }

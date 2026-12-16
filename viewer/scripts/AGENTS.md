@@ -30,7 +30,7 @@
 
 - `npm run build --workspace viewer`
 - `npm run test:fhir-bridge --workspace viewer`
-- `npm run test:live --workspace viewer` (fake runtime, media codec/queue, lifecycle and semantic adapter checks; does not establish real provider or hardware audio acceptance). Audio regressions cover a 45-second burst at the original rate, draining/reuse, audible interruption receipts and duration/source-count limits checked before allocation.
+- `npm run test:live --workspace viewer` (fake runtime, media codec/queue, settings and sharing lifecycle, and semantic adapter checks; does not establish real provider or hardware audio acceptance). Audio regressions cover a 45-second burst at the original rate, draining/reuse, audible interruption receipts and duration/source-count limits checked before allocation.
 
 ## Child DOX Index
 

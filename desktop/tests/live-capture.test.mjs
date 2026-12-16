@@ -106,7 +106,7 @@ test("context switch or logout after lease revokes before capture", async () => 
   assert.equal(f.capture.leases.size, 0);
 });
 
-test("stop during an in-flight capture discards the image", async () => {
+test("stop during an in-flight capture discards the image without revoking a restart", async () => {
   const f = fixture();
   let release;
   let entered;
@@ -116,8 +116,29 @@ test("stop during an in-flight capture discards the image", async () => {
   const pending = f.capture.frame(f.event, { ...f.input, leaseId: lease.leaseId });
   await started;
   f.capture.stop(f.event, lease);
+  const replacement = await f.capture.start(f.event, f.input);
   release({ isEmpty: () => false });
   await assert.rejects(pending, /stopped/);
+  await assert.rejects(f.capture.frame(f.event, { ...f.input, leaseId: lease.leaseId }), /stopped/);
+  assert.equal(f.capture.leases.get(f.contents.id)?.leaseId, replacement.leaseId);
+});
+
+test("stop and superseding starts invalidate pending capture setup", async () => {
+  const f = fixture();
+  const first = f.capture.start(f.event, f.input);
+  const second = f.capture.start(f.event, f.input);
+  f.capture.stop(f.event);
+  await Promise.all([assert.rejects(first, /stopped/), assert.rejects(second, /stopped/)]);
+  assert.equal(f.capture.leases.size, 0);
+});
+
+test("a crop must still contain pixels after zoom", async () => {
+  const f = fixture();
+  f.rect.width = 1;
+  f.contents.getZoomFactor = () => 0.25;
+  const lease = await f.capture.start(f.event, f.input);
+  await assert.rejects(f.capture.frame(f.event, { ...f.input, leaseId: lease.leaseId }), /visible/);
+  assert.equal(f.calls(), 0);
 });
 
 test("a concurrent frame cannot bypass the one-fps budget", async () => {
@@ -154,6 +175,13 @@ test("navigation during capture prevents releasing pixels", async () => {
   assert.equal(f.capture.leases.size, 0);
 });
 
+test("zoom changes during capture discard the previous crop", async () => {
+  const f = fixture();
+  f.contents.capturePage = async () => { f.contents.getZoomFactor = () => 1.25; };
+  const lease = await f.capture.start(f.event, f.input);
+  await assert.rejects(f.capture.frame(f.event, { ...f.input, leaseId: lease.leaseId }), /zoom changed/);
+});
+
 test("lease cannot switch viewport or target without new explicit start", async () => {
   const f = fixture();
   const lease = await f.capture.start(f.event, f.input);
@@ -177,15 +205,19 @@ test("invalid context identifiers are rejected before backend access", async () 
   }
 });
 
-test("main-process rectangle probe rejects an inactive OHIF viewport", async () => {
+test("main-process rectangle probe rejects a covered or inactive OHIF viewport", async () => {
   const rect = { x: 0, y: 0, width: 100, height: 100 };
-  let active = "selected";
+  let active = "selected", covered = false;
   const element = { getAttribute: () => "selected", querySelector: () => ({}), getBoundingClientRect: () => rect };
   const contents = { executeJavaScript: source => Promise.resolve(runInNewContext(source, {
     window: { __RADSYSX_OHIF_MANAGERS__: { servicesManager: { services: { viewportGridService: { getActiveViewportId: () => active } } } } },
-    document: { querySelectorAll: () => [element] }, getComputedStyle: () => ({ visibility: "visible", display: "block" }), innerWidth: 100, innerHeight: 100,
+    document: { querySelectorAll: selector => selector === '[data-viewportid]' || covered ? [element] : [] },
+    getComputedStyle: () => ({ visibility: "visible", display: "block" }), innerWidth: 100, innerHeight: 100,
   })) };
   assert.equal((await readViewportRectangle(contents, "selected")).rect.width, 100);
+  covered = true;
+  assert.equal(await readViewportRectangle(contents, "selected"), null);
+  covered = false;
   active = "another-viewport";
   assert.equal(await readViewportRectangle(contents, "selected"), null);
 });

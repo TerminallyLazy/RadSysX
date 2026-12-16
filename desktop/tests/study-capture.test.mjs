@@ -21,6 +21,22 @@ test('whole-view capture is scoped, bounded and returns pane and overview receip
   assert.deepEqual(result.images[0].crop,[38,63,1250,1000]);assert.equal(f.calls(),2);
   assert.match(result.images[0].sha256,/^[a-f0-9]{64}$/);
 });
+test('only the current study lease may capture or revoke its images', async () => {
+  const f = fixture();
+  const pending = f.capture.start(f.event, f.input);
+  f.capture.stop(f.event);
+  await assert.rejects(pending, /stopped/);
+  const first = await f.capture.start(f.event, f.input);
+  const request = {leaseId:first.leaseId, operationId:'op-1', kind:'panes', viewportIds:[]};
+  const work = f.capture.capture(f.event, request);
+  const second = await f.capture.start(f.event, f.input);
+  await assert.rejects(work);
+  await assert.rejects(f.capture.capture(f.event, request), /stopped/);
+  assert.equal(f.calls(), 0);
+  await f.capture.capture(f.event, {...request, leaseId:second.leaseId});
+  assert.equal(f.calls(), 1);
+});
+
 test('foreign frame, origin, expired grant and extra capture inputs are rejected',async()=>{
   const f=fixture();await assert.rejects(f.capture.start({...f.event,sender:{}},f.input));
   await assert.rejects(f.capture.start({...f.event,senderFrame:{url:origin+'/viewer/'}},f.input));
@@ -35,7 +51,7 @@ test('settings, hidden/mixed-study panes and unrelated scope cannot be captured'
   }
 });
 test('Stop, navigation, settings and revision changes during capture discard pixels',async()=>{
-  for(const change of [f=>f.capture.revoke(),f=>f.contents.mainFrame.url=origin+'/worklist',f=>f.surface.settingsOpen=true,f=>f.surface.revision++]){
+  for(const change of [f=>f.capture.revoke(),f=>f.contents.mainFrame.url=origin+'/worklist',f=>f.surface.settingsOpen=true,f=>f.surface.revision++,f=>f.contents.getZoomFactor=()=>1]){
     const f=fixture(),lease=await f.capture.start(f.event,f.input);f.contents.capturePage=async()=>{change(f);return f.image();};
     await assert.rejects(f.capture.capture(f.event,{leaseId:lease.leaseId,operationId:'op-1',kind:'workspace',viewportIds:[]}));
   }

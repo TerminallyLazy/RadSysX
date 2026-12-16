@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-const LEASE_MS = 15000;
+export const LEASE_MS = 15000;
 const FRAME_INTERVAL_MS = 1000;
 const MAX_IMAGE_EDGE = 768;
 const TOKEN = /^[A-Za-z0-9._:-]{1,200}$/;
@@ -62,7 +62,7 @@ function equalBinding(left, right) {
 }
 
 export function validatedRectangle(rect, actual, bounds) {
-  if (!rect || !actual || !bounds || ["x", "y", "width", "height"].some(key =>
+  if (!rect || !actual || !Number.isFinite(bounds?.width) || !Number.isFinite(bounds?.height) || ["x", "y", "width", "height"].some(key =>
     !Number.isFinite(rect[key]) || !Number.isFinite(actual[key]) || Math.abs(rect[key] - actual[key]) > 2)) {
     throw new Error("Select a visible imaging viewport before sharing.");
   }
@@ -75,12 +75,39 @@ export function validatedRectangle(rect, actual, bounds) {
   return { x, y, width: right - x, height: bottom - y };
 }
 
+export function captureCrop(rect, zoom) {
+  if (!Number.isFinite(zoom) || zoom <= 0 || zoom > 10) throw new Error("Invalid viewer zoom.");
+  const crop = Object.fromEntries(Object.entries(rect).map(([key, value]) => [key, Math.round(value * zoom)]));
+  if (crop.width < 1 || crop.height < 1) throw new Error("The selected viewport is not visible.");
+  return crop;
+}
+
+export async function startCaptureLease(leases, senderId, now, authorize) {
+  // Stop, navigation or another start can supersede authorization while it is in flight.
+  const pending = Symbol();
+  leases.set(senderId, pending);
+  try {
+    const binding = await authorize();
+    if (leases.get(senderId) !== pending) throw new Error("Capture has stopped.");
+    const leaseId = randomUUID(), expiresAt = now() + LEASE_MS;
+    leases.set(senderId, { ...binding, leaseId, expiresAt, pending: false });
+    return { leaseId, expiresAt };
+  } finally {
+    if (leases.get(senderId) === pending) leases.delete(senderId);
+  }
+}
+
 export async function readViewportRectangle(contents, viewportId) {
   // Fixed source with a JSON-encoded value, never renderer-supplied execution code.
   return contents.executeJavaScript(`(() => {
     const id = ${JSON.stringify(viewportId)};
     const grid = window.__RADSYSX_OHIF_MANAGERS__?.servicesManager?.services?.viewportGridService;
     if (grid?.getActiveViewportId?.() !== id) return null;
+    const sensitive = document.querySelectorAll('[data-role="credentials"], [role="dialog"], dialog[open], input[type="password"]');
+    if ([...sensitive].some(node => {
+      const box = node.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && getComputedStyle(node).visibility !== 'hidden';
+    })) return null;
     const element = [...document.querySelectorAll('[data-viewportid]')].find(node => node.getAttribute('data-viewportid') === id);
     if (!element || !element.querySelector('canvas')) return null;
     const rect = element.getBoundingClientRect();
@@ -109,7 +136,6 @@ export class ViewerCapture {
     if (!session || session.contextVersion !== current.contextVersion || context?.targetId !== current.targetId ||
         context?.captureTarget !== "viewer" || !["synthetic", "deidentified"].includes(session.attestation) ||
         session.status !== "ready") {
-      this.revoke(event.sender);
       throw new Error("Screen sharing requires a ready, attested AI session for this viewer context.");
     }
     assertDesktopSender(event, this.getContents(), this.getOrigin());
@@ -117,13 +143,14 @@ export class ViewerCapture {
   }
 
   async start(event, input) {
-    const current = await this.validate(event, input);
-    const geometry = await this.getRectangle(event.sender, current.viewportId);
-    validatedRectangle(input.rect, geometry?.rect, geometry?.bounds);
     assertDesktopSender(event, this.getContents(), this.getOrigin());
-    const lease = { ...current, leaseId: randomUUID(), expiresAt: this.now() + LEASE_MS, lastFrameAt: -Infinity, pending: false };
-    this.leases.set(event.sender.id, lease);
-    return { leaseId: lease.leaseId, expiresAt: lease.expiresAt };
+    return startCaptureLease(this.leases, event.sender.id, this.now, async () => {
+      const current = await this.validate(event, input);
+      const geometry = await this.getRectangle(event.sender, current.viewportId);
+      validatedRectangle(input.rect, geometry?.rect, geometry?.bounds);
+      assertDesktopSender(event, this.getContents(), this.getOrigin());
+      return { ...current, lastFrameAt: -Infinity };
+    });
   }
 
   stop(event, input = {}) {
@@ -136,7 +163,8 @@ export class ViewerCapture {
   async frame(event, input) {
     assertDesktopSender(event, this.getContents(), this.getOrigin());
     const lease = this.leases.get(event.sender.id);
-    if (!lease || input?.leaseId !== lease.leaseId || !equalBinding(lease, binding(input)) || this.now() >= lease.expiresAt) {
+    if (!lease?.leaseId || input?.leaseId !== lease.leaseId) throw new Error("Screen sharing has stopped. Start sharing again.");
+    if (!equalBinding(lease, binding(input)) || this.now() >= lease.expiresAt) {
       this.revoke(event.sender);
       throw new Error("Screen sharing has stopped. Start sharing again.");
     }
@@ -147,14 +175,17 @@ export class ViewerCapture {
       await this.validate(event, input);
       const geometry = await this.getRectangle(event.sender, lease.viewportId);
       const rect = validatedRectangle(input.rect, geometry?.rect, geometry?.bounds);
-      if (this.leases.get(event.sender.id) !== lease) throw new Error("Screen sharing has stopped.");
+      assertDesktopSender(event, this.getContents(), this.getOrigin());
+      if (this.leases.get(event.sender.id) !== lease || this.now() >= lease.expiresAt) throw new Error("Screen sharing has stopped.");
       const zoom = event.sender.getZoomFactor?.() ?? 1;
-      const captureRect = Object.fromEntries(Object.entries(rect).map(([key, value]) => [key, Math.round(value * zoom)]));
+      const captureRect = captureCrop(rect, zoom);
       let picture = await event.sender.capturePage(captureRect);
       // Stop, navigation, context changes, or logout during capture invalidate the result.
       await this.validate(event, input);
       const currentGeometry = await this.getRectangle(event.sender, lease.viewportId);
       validatedRectangle(input.rect, currentGeometry?.rect, currentGeometry?.bounds);
+      assertDesktopSender(event, this.getContents(), this.getOrigin());
+      if ((event.sender.getZoomFactor?.() ?? 1) !== zoom) throw new Error("Viewer zoom changed during capture.");
       if (this.leases.get(event.sender.id) !== lease || this.now() >= lease.expiresAt) throw new Error("Screen sharing has stopped.");
       if (picture.isEmpty()) throw new Error("The selected viewport did not produce an image.");
       const size = picture.getSize();
@@ -165,7 +196,7 @@ export class ViewerCapture {
       return { data: picture.toJPEG(75).toString("base64"), mimeType: "image/jpeg", contextVersion: lease.contextVersion,
         targetId: lease.targetId, width: resized.width, height: resized.height };
     } catch (error) {
-      this.revoke(event.sender);
+      if (this.leases.get(event.sender.id) === lease) this.revoke(event.sender);
       throw error;
     } finally { lease.pending = false; }
   }

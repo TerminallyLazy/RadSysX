@@ -292,7 +292,9 @@ test('controller readiness, action receipts, provider reconnect, late capture an
     const screenStatus = (sequence, active, frameReceived) => sockets[0].onmessage({ data: JSON.stringify({ kind: 'screen_status', sessionId: 's', sequence, contextVersion: 1, active, frameReceived }) });
     screenStatus(5, true, false); assert.match(controller.message, /waiting for first image/);
     screenStatus(6, true, true); assert.equal(controller.imageReceived, true); assert.match(controller.message, /image sharing on · image sent/);
-    await controller.stopSharing();
+    await controller.showCredentials(); controller.closeCredentials();
+    assert.equal(controller.sharing, false);
+    assert.equal(stoppedLeases.at(-1).leaseId, 'current-lease');
     assert.equal(JSON.parse(sockets[0].sent.at(-1)).active, false); assert.match(controller.message, /image sharing off/);
     screenStatus(7, true, true); assert.equal(controller.imageReceived, false); assert.equal(controller.sharingConfirmed, false);
     const shareAgain = controller.toggleSharing(); resolveLease({ leaseId: 'next-lease', expiresAt: Date.now() + 15000 }); await shareAgain;
