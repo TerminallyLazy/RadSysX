@@ -5,6 +5,7 @@ Uses a supervisor deep agent that delegates to specialist subagents
 """
 
 import asyncio
+import os
 import re
 from collections.abc import AsyncIterator
 from functools import lru_cache
@@ -29,7 +30,7 @@ else:
 BACKEND_DIR = Path(__file__).resolve().parent
 load_dotenv(BACKEND_DIR.parent / ".env.local")
 
-llm = ChatOpenAI(model="gpt-4o-mini")
+llm = ChatOpenAI(model="gpt-4o-mini", api_key=lambda: os.environ["OPENAI_API_KEY"])
 mcp_toolkit = MCPToolkit()
 _mcp_enabled = True
 
@@ -162,6 +163,9 @@ def _responses(event):
 
 
 async def stream_query(query: str, mcp_enabled: bool | None = None) -> AsyncIterator[dict[str, str]]:
+    if not os.getenv("OPENAI_API_KEY", "").strip():
+        yield {"chunk": "The research supervisor needs OPENAI_API_KEY in the backend environment.", "agent": "system"}
+        return
     selected = graph if mcp_enabled is None else await asyncio.to_thread(_create_graph, mcp_enabled)
     sent = False
     async for event in selected.astream(

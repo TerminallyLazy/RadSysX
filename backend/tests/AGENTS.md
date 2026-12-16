@@ -20,6 +20,8 @@
 
 ## Work Guidance
 
+- Exercise the legacy supervisor in a fresh process without a provider key as well as a synthetic model environment. Neither path requires live connectivity.
+
 - Prefer focused tests near the contract being changed. For imports, verify bounded streaming, ZIP limits, rejected-file cleanup, registration and audit rollback, and preservation of existing studies and reports.
 - Check non-cacheable responses for authenticated and denied reads and failed writes. Invalid request errors must omit submitted field names and values.
 - Expand coverage when touching shared clinical contracts, launch/session behavior, audit, DICOMweb, or persistence. Local DICOMweb coverage includes unauthenticated and insufficient-scope requests, private storage boundaries, deferred metadata reads, frame order across transfer syntaxes, multipart lengths, bounded reads, cancelled transfers and preview ranges.

@@ -44,7 +44,7 @@ def test_research_agent_and_request_scoped_mcp(monkeypatch, capsys):
     assert "synthetic question" not in capsys.readouterr().out
 
 
-def test_direct_research_script_import(tmp_path):
+def test_direct_research_script_without_model_credentials(tmp_path):
     code = """
 import runpy, socket, dotenv
 def offline(*args, **kwargs):
@@ -54,10 +54,16 @@ dotenv.dotenv_values = lambda *args, **kwargs: {}
 module = runpy.run_path('server.py', run_name='test_research_import')
 assert module['RADSYSX_IMPORT_ERROR'] is None
 assert module['process_query'].__module__ == 'radsysx'
+from fastapi.testclient import TestClient
+client = TestClient(module['app'])
+assert client.get('/mcp/status').json() == {'enabled': True}
+assert 'OPENAI_API_KEY' in client.post('/process', json={'query':'synthetic'}).json()['result'][0]
+response = client.post('/stream', json={'query':'synthetic'})
+assert 'OPENAI_API_KEY' in response.text and response.text.strip().endswith('data: [DONE]')
 """
     result = subprocess.run(
         [sys.executable, "-s", "-c", code], cwd=Path(__file__).resolve().parents[1],
-        env={"RADSYSX_APP_MODE": "research", "OPENAI_API_KEY": "synthetic-research-test",
+        env={"RADSYSX_APP_MODE": "research",
              "PYTHON_DOTENV_DISABLED": "1", "RADSYSX_CLINICAL_DATABASE_URL": f"sqlite:///{tmp_path / 'test.db'}"},
         timeout=30, capture_output=True, text=True,
     )
