@@ -1,4 +1,4 @@
-import axios from 'axios';
+import { getPublicAppMode } from '@radsysx/clinical-web/env';
 
 interface OpenISearchParams {
   query?: string;
@@ -45,6 +45,7 @@ interface ImageSeriesResponse {
   imageCount: number;
   thumbnailUrl: string;
   seriesUrls: string[];
+  viewerType: string;
   format: string;
   metadata: {
     patientId?: string;
@@ -63,73 +64,49 @@ interface ImageSeriesResponse {
 const BASE_URL = 'https://openi.nlm.nih.gov/api/search';
 const SERIES_URL = 'https://openi.nlm.nih.gov/api/series';
 
-export async function searchOpenI(params: OpenISearchParams): Promise<OpenISearchResponse> {
-  try {
-    const response = await axios.get(BASE_URL, {
-      params: {
-        query: params.query,
-        m: params.m || 10,
-        n: params.n || 1,
-        at: params.at,
-        coll: params.coll,
-        favor: params.favor,
-        fields: params.fields,
-        hmp: params.hmp,
-        it: params.it,
-        lic: params.lic,
-        sp: params.sp,
-        sub: params.sub,
-        vid: params.vid
-      }
-    });
-
-    return response.data;
-  } catch (error) {
-    console.error('Error searching OpenI:', error);
-    throw new Error('Failed to search OpenI database');
-  }
+async function request(url: string | URL, init?: RequestInit) {
+  if (getPublicAppMode() !== 'research') throw new Error('Open-i is research-only.');
+  const response = await fetch(url, { signal: AbortSignal.timeout(10000), redirect: 'error', ...init });
+  if (!response.ok) throw new Error('Open-i request failed');
+  return response;
 }
 
-// Enhanced format detection function
-async function determineImageFormat(url: string): Promise<string> {
-  try {
-    // First check file extension
-    const extension = url.split('.').pop()?.toLowerCase();
-    if (extension === 'dcm') return 'dicom';
-    if (extension === 'png') return 'png';
-    
-    // If no clear extension, check content type
-    const response = await axios.head(url);
-    const rawContentType = response.headers['content-type'];
-    const contentType = Array.isArray(rawContentType)
-      ? rawContentType.join(';').toLowerCase()
-      : String(rawContentType ?? '').toLowerCase();
-    
-    if (contentType.includes('application/dicom')) return 'dicom';
-    if (contentType.includes('image/png')) return 'png';
-    if (contentType.includes('image/jpeg')) return 'jpg';
-    if (contentType.includes('image/gif')) return 'gif';
-    
-    // Additional DICOM detection - check for common DICOM headers
-    try {
-      const headerResponse = await axios.get(url, { 
-        headers: { Range: 'bytes=0-127' },
-        responseType: 'arraybuffer'
-      });
-      const buffer = Buffer.from(headerResponse.data);
-      // Check for DICOM magic number (DICM at offset 128)
-      if (buffer.length >= 132 && buffer.toString('ascii', 128, 132) === 'DICM') {
-        return 'dicom';
-      }
-    } catch (err) {
-      console.error('Error checking DICOM header:', err);
-    }
-    
-    return 'unknown';
-  } catch (error) {
-    console.error('Error determining image format:', error);
-    return 'unknown';
+export async function searchOpenI(params: OpenISearchParams): Promise<OpenISearchResponse> {
+  const url = new URL(BASE_URL);
+  const values = { ...params, m: params.m ?? 10, n: params.n ?? 1 };
+  for (const key of ['query', 'm', 'n', 'at', 'coll', 'favor', 'fields', 'hmp', 'it', 'lic', 'sp', 'sub', 'vid'] as const) {
+    const value = values[key];
+    if (value !== undefined) url.searchParams.set(key, String(value));
   }
+  return (await request(url)).json();
+}
+
+async function determineImageFormat(value: string): Promise<string> {
+  try {
+    const url = new URL(value, BASE_URL);
+    const extension = url.pathname.toLowerCase().split('.').pop();
+    if (extension === 'dcm' || extension === 'dicom') return 'dicom';
+    if (extension === 'jpg' || extension === 'jpeg') return 'jpg';
+    if (extension === 'png' || extension === 'gif') return extension;
+    if (url.origin !== new URL(BASE_URL).origin) return 'unknown';
+    const response = await request(url, { headers: { Range: 'bytes=0-131' } });
+    const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+    try {
+      if (mime === 'application/dicom') return 'dicom';
+      if (mime === 'image/png') return 'png';
+      if (mime === 'image/jpeg') return 'jpg';
+      if (mime === 'image/gif') return 'gif';
+      if (response.status === 206 && response.headers.get('content-range')?.startsWith('bytes 0-131/')) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (String.fromCharCode(...bytes.subarray(128, 132)) === 'DICM') return 'dicom';
+      }
+    } finally {
+      if (!response.bodyUsed) await response.body?.cancel();
+    }
+  } catch {
+    // An unavailable preview does not invalidate the other series results.
+  }
+  return 'unknown';
 }
 
 // Enhanced viewer type determination
@@ -158,46 +135,40 @@ function determineViewerType(modality: string, format: string): string {
 
 export async function getImageSeries(params: ImageSeriesParams): Promise<ImageSeriesResponse> {
   try {
-    const response = await axios.get(`${SERIES_URL}/${params.imgId}`);
-    const seriesData = response.data;
-
-    // Determine format for each image in the series
-    const imagePromises = seriesData.images.map(async (img: any) => {
-      const format = params.format || await determineImageFormat(img.url);
-      return {
-        ...img,
-        format,
-        url: img.url
-      };
-    });
-
-    const processedImages = await Promise.all(imagePromises);
-    
-    // Use the format of the first image as the series format
-    const primaryFormat = processedImages[0]?.format || 'unknown';
-    
-    // Determine viewer type based on primary format and modality
-    const viewerType = params.type || determineViewerType(seriesData.modality, primaryFormat);
-    
+    const response = await request(`${SERIES_URL}/${encodeURIComponent(params.imgId)}`);
+    const series: ImageSeriesResponse['metadata'] & {
+      seriesId: string; modality: string; description?: string; thumbnailUrl: string;
+      images: { url: string; dimensions?: { width: number; height: number } }[];
+    } = await response.json();
+    const seriesUrls = series.images.map(image => image.url);
+    const formats = new Map<string, string>();
+    const unique = [...new Set(seriesUrls)];
+    for (let i = 0; i < unique.length; i += 6) {
+      await Promise.all(unique.slice(i, i + 6).map(async url => {
+        formats.set(url, params.format || await determineImageFormat(url));
+      }));
+    }
+    const imageFormats = seriesUrls.map(url => formats.get(url) ?? 'unknown');
+    const format = imageFormats[0] ?? 'unknown';
     return {
-      seriesId: seriesData.seriesId,
-      modality: seriesData.modality,
-      imageCount: processedImages.length,
-      thumbnailUrl: seriesData.thumbnailUrl,
-      seriesUrls: processedImages.map(img => img.url),
-      format: primaryFormat,
+      seriesId: series.seriesId,
+      modality: series.modality,
+      imageCount: seriesUrls.length,
+      thumbnailUrl: series.thumbnailUrl,
+      seriesUrls,
+      format,
+      viewerType: params.type || determineViewerType(series.modality, format),
       metadata: {
-        patientId: seriesData.patientId,
-        studyDate: seriesData.studyDate,
-        modality: seriesData.modality,
-        seriesDescription: seriesData.description,
-        imageFormat: primaryFormat,
-        dimensions: seriesData.images[0]?.dimensions,
-        formats: processedImages.map(img => img.format) // Track format of each image
-      }
+        patientId: series.patientId,
+        studyDate: series.studyDate,
+        modality: series.modality,
+        seriesDescription: series.description,
+        imageFormat: format,
+        dimensions: series.images[0]?.dimensions,
+        formats: imageFormats,
+      },
     };
-  } catch (error) {
-    console.error('Error getting image series:', error);
+  } catch {
     throw new Error('Failed to retrieve image series');
   }
 }
@@ -214,8 +185,7 @@ export async function handleImageSeries(params: string): Promise<string> {
       action: 'load_series',
       data: results
     }, null, 2);
-  } catch (error) {
-    console.error('Error in handleImageSeries:', error);
+  } catch {
     return JSON.stringify({ error: 'Failed to load image series' });
   }
 }
@@ -239,8 +209,7 @@ export async function handleOpenISearch(params: string): Promise<string> {
     }));
 
     return JSON.stringify(formattedResults, null, 2);
-  } catch (error) {
-    console.error('Error in handleOpenISearch:', error);
+  } catch {
     return JSON.stringify({ error: 'Failed to search OpenI database' });
   }
 }

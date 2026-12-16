@@ -33,7 +33,6 @@
     "@tailwindcss/forms": "^0.5.10",
     "@tailwindcss/typography": "^0.5.19",
     "@tanstack/react-query": "^5.0.0",
-    "axios": "^1.22.0",
     "clsx": "^2.0.0",
     "dicom-parser": "1.8.21",
     "dicomweb-client": "0.10.4",
