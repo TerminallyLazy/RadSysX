@@ -13,7 +13,7 @@ This repository’s authoritative implementation guidance is [AGENTS.md](AGENTS.
 - Clinical shell: `frontend/app/login/page.tsx`, `frontend/app/worklist/page.tsx`
 - Desktop fast path: `desktop/`, launched with `npm run desktop`
 - Local imaging import: `backend/clinical/local_imaging.py` and `POST /api/local-imaging/import`
-- Root `frontend/app/page.tsx`: landing/surface selector, not the clinical viewer
+- Root `frontend/app/page.tsx`: runtime mode, worklist and account links
 - Preferred host: native Linux, not WSL-specific tooling assumptions
 
 ## Two Surfaces

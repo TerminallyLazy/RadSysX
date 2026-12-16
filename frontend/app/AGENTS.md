@@ -11,6 +11,8 @@
 ## Local Contracts
 
 - The shared layout supplies the document title and single main landmark, uses the local font stack and leaves vertical scrolling available on small displays.
+- Read the mode on the server for each home request. Both account and worklist links lead to the clinical shell. Do not present account selection as a research tool.
+- `worklist/StudyList.tsx` and `worklist/studies.ts` filter only the already-authorized rows in memory. Keep the query out of URLs, storage and logs. Preserve server order and render 25 studies per page. Reopen the page containing the first imported study after refreshing. Keep technical UIDs in expandable details.
 - `/login` establishes local seeded clinical sessions through the backend.
 - `/worklist` is the clinical launch surface and must create opaque imaging launch sessions through the backend.
 - `/worklist` may expose local imaging import and imported-study inspection/analysis controls when backend platform config enables them; native picker, browser input, drag-and-drop imports, ZIP archive submissions, asset summaries, technical analysis, NIFTI slice navigation including paired `.hdr/.img`, NRRD analysis, and preview thumbnails must go through the backend local imaging contract.

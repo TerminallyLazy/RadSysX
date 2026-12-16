@@ -106,6 +106,7 @@ Last updated: 2026-12-16
   - `backend/clinical/seed_orthanc.py`
   - `backend/clinical/services.py`
 - Clinical frontend shell:
+  - `frontend/app/page.tsx`
   - `frontend/app/login/page.tsx`
   - `frontend/app/worklist/page.tsx`
   - `frontend/lib/clinical/client.ts`
@@ -138,7 +139,6 @@ Last updated: 2026-12-16
 ## Research Surface Contract
 
 - Research-only routes and components remain valid for experimentation, but are not authoritative clinical paths:
-  - `frontend/app/page.tsx`
   - `frontend/components/core/CoreViewer.tsx`
   - `frontend/components/DicomViewer.tsx`
   - `frontend/app/api/analyze/route.ts`
@@ -281,7 +281,7 @@ Last updated: 2026-12-16
 
 ## Avoid These Wrong Assumptions
 
-- `frontend/app/page.tsx` is not the main product entry point for clinical work.
+- The home page shows the server mode and links to account selection and the worklist. `/worklist` owns study selection and governed launch.
 - `frontend/lib/api.ts` is not the authoritative clinical API client.
 - `frontend/app/api/analyze/route.ts` and `frontend/app/api/upload/route.ts` are not normal production paths.
 - `frontend/components/core/CoreViewer.tsx` is not the long-term clinical viewer shell.

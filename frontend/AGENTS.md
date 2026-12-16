@@ -13,7 +13,7 @@
 
 - `schema.prisma` is a historical research reference. No active workspace build or clinical workflow requires a generated Prisma client.
 - The clinical shell is `frontend/app/login/page.tsx` and `frontend/app/worklist/page.tsx`.
-- `frontend/app/page.tsx` is a surface selector, not the clinical viewer runtime.
+- `frontend/app/page.tsx` shows the server mode and links to the worklist and account chooser. The home page uses the shared `RadSysX-Logo-Light.png` asset.
 - There is no supported Next.js `/viewer` fallback. The public clinical viewer route is served by the dedicated `viewer/` app through nginx.
 - Clinical API usage should go through `@/lib/clinical/client`, which re-exports `@radsysx/clinical-web/client`.
 - `frontend/lib/api.ts` remains a legacy prototype convenience surface, not the authoritative clinical client.

@@ -58,6 +58,8 @@ Those capabilities remain part of RadSysX, but they are not the clinical source 
 9. Persist reports, AI jobs, derived results, and audit through backend contracts
 10. Persist uploaded derived DICOM through `POST /api/derived-results/stow`
 
+The home page shows the current server mode. Use **Open worklist** or **Choose account**. Search across the authorized list by description, modality, accession, patient reference, status or study UID. The search stays in memory. Results keep the server order, with 25 studies per page. Expand **Study details** for the UID and archive. After an import, the list opens on the page containing the first imported study.
+
 The local QA persona can read studies, reports and audit events. The two radiologist personas can also import studies, save reports, run AI and store derived results. Sign in again after upgrading to refresh the permissions in an older cookie. Seeded local login is for development.
 
 A launch belongs to its issuing user and role. If supplied, `requestedScopes` must include `study.read` and be a subset of the signed session permissions. Signatures, permissions and expiry are checked again at resolution. Reports stay attached to their original studies.

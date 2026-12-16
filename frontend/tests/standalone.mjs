@@ -28,7 +28,14 @@ async function withShell(mode, check) {
   try {
     for (let i = 0; i < 100; i++) {
       if (child.exitCode !== null) throw new Error('Shell exited during startup.');
-      if ((await request('/login').catch(() => null))?.ok) return await check(request);
+      if ((await request('/login').catch(() => null))?.ok) {
+        const home = await (await request('/')).text();
+        assert.match(home, new RegExp(mode + '(?:<!-- -->)? mode'));
+        assert.match(home, /href="\/worklist"/);
+        assert.match(home, /href="\/login"/);
+        assert.equal(home.includes('Research tools are experimental'), mode === 'research');
+        return await check(request);
+      }
       await delay(100);
     }
     throw new Error('Shell startup timed out.');

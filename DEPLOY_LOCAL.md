@@ -73,7 +73,7 @@ npm run desktop:smoke:viewer-launch
 
 [Prepare and test BioMedParse](DEPLOY_GPU.md) on the local host or use the documented SSH tunnel to a private GPU host. Set `RADSYSX_APP_MODE=research` and `NEXT_PUBLIC_RADSYSX_APP_MODE=research` explicitly when developing research components. The default frontend proxy uses port 8000. To select a different research endpoint set `NEXT_PUBLIC_BP_API_BASE` to the trusted base URL ending in `/api/biomedparse/v1` before starting Next.js. The browser needs CORS permission for cross-origin requests.
 
-The Next.js home page is a surface selector. Test inference with the research API smoke requests in the GPU guide. No model or checkpoint is included with the desktop, viewer or clinical Compose stack.
+The Next.js home page shows the current mode and links to the worklist and account chooser. Test inference with the research API smoke requests in the GPU guide. No model or checkpoint is included with the desktop, viewer or clinical Compose stack.
 
 ### Security-patched viewer build
 

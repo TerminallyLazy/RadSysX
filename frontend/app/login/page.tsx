@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { FormEvent } from "react";
 import { Suspense, useState } from "react";
 import Link from "next/link";
-import { Loader2, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 
 import { getLoginReturnPath } from "@/lib/env";
 import { clinicalApi } from "@/lib/clinical/client";
@@ -13,17 +13,17 @@ const PERSONAS = [
   {
     username: "demo-radiologist",
     label: "Demo Radiologist",
-    note: "Open and import studies, draft reports and run AI jobs.",
+    note: "Open studies, import files and draft reports.",
   },
   {
     username: "attending-radiologist",
     label: "Attending Radiologist",
-    note: "Use a separate radiologist account to review and sign reports.",
+    note: "Review and sign reports as a second radiologist.",
   },
   {
     username: "qa-reviewer",
     label: "QA Reviewer",
-    note: "Review studies, reports and audit history with read-only access.",
+    note: "Read studies, reports and audit history.",
   },
 ];
 
@@ -50,56 +50,48 @@ function LoginContent() {
   };
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(34,211,238,0.18),_transparent_38%),linear-gradient(180deg,_#020617,_#0f172a)] px-6 py-12 text-slate-100">
-      <div className="mx-auto max-w-3xl">
-        <div className="rounded-[2rem] border border-cyan-400/20 bg-slate-950/70 p-8 shadow-2xl shadow-cyan-950/20 backdrop-blur">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2 text-xs uppercase tracking-[0.28em] text-cyan-300/80">
-                <ShieldCheck className="h-4 w-4" />
-                RadSysX Clinical Access
-              </div>
-              <h1 className="mt-3 text-3xl font-semibold text-white">Choose a local account</h1>
-              <p className="mt-3 max-w-2xl text-sm text-slate-300">
-                These demo accounts are for local testing with synthetic or deidentified studies.
-              </p>
-            </div>
-            <Link
-              href="/"
-              className="rounded-full border border-slate-700 bg-slate-900/60 px-4 py-2 text-sm text-slate-200 transition hover:border-cyan-400/50 hover:text-white"
-            >
-              RadSysX home
-            </Link>
-          </div>
-
-          <form onSubmit={(event) => void handleSubmit(event)} className="mt-8 grid gap-4">
-            {PERSONAS.map((persona) => {
-              const checked = selectedUser === persona.username;
-              return (
-                <label
-                  key={persona.username}
-                  className={`grid cursor-pointer gap-2 rounded-3xl border px-5 py-4 transition ${
-                    checked
-                      ? "border-cyan-300/60 bg-cyan-300/10"
-                      : "border-slate-800 bg-slate-950/70 hover:border-cyan-400/30"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-base font-medium text-white">{persona.label}</div>
-                      <div className="mt-1 text-sm text-slate-400">{persona.note}</div>
+    <div className="grid min-h-screen place-items-center bg-[radial-gradient(ellipse_at_top,_#103044,_#07101d_62%)] px-4 py-6 text-slate-100 sm:py-12">
+      <div className="w-full max-w-xl">
+        <Link href="/" className="inline-flex items-center gap-2 py-2 text-sm text-cyan-200 hover:text-white">
+          <ArrowLeft className="size-4" aria-hidden /> RadSysX home
+        </Link>
+        <div className="mt-3 rounded-2xl border border-slate-700 bg-slate-950/60 p-4 shadow-xl sm:p-8">
+          <h1 id="account-heading" className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+            Choose a local account
+          </h1>
+          <p className="mt-2 text-sm leading-6 text-slate-300">
+            Use these demo accounts with synthetic or deidentified studies only.
+          </p>
+          <form onSubmit={handleSubmit} className="mt-5 grid gap-3">
+            <fieldset aria-labelledby="account-heading" className="grid min-w-0 gap-3" disabled={submitting}>
+              {PERSONAS.map((persona) => {
+                const checked = selectedUser === persona.username;
+                return (
+                  <label
+                    key={persona.username}
+                    className={`grid cursor-pointer gap-2 rounded-xl border px-4 py-3 focus-within:ring-2 focus-within:ring-cyan-200 transition ${
+                      checked
+                        ? "border-cyan-300/60 bg-cyan-300/10"
+                        : "border-slate-800 bg-slate-950/70 hover:border-cyan-400/30"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-base font-medium text-white">{persona.label}</div>
+                        <div className="mt-1 text-sm text-slate-400">{persona.note}</div>
+                      </div>
+                      <input
+                        type="radio"
+                        name="persona"
+                        checked={checked}
+                        onChange={() => setSelectedUser(persona.username)}
+                        className="size-4 shrink-0 accent-cyan-300"
+                      />
                     </div>
-                    <input
-                      type="radio"
-                      name="persona"
-                      checked={checked}
-                      onChange={() => setSelectedUser(persona.username)}
-                      className="h-4 w-4 accent-cyan-300"
-                    />
-                  </div>
-                </label>
-              );
-            })}
+                  </label>
+                );
+              })}
+            </fieldset>
 
             {error && (
               <div role="alert" className="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
@@ -110,7 +102,7 @@ function LoginContent() {
             <button
               type="submit"
               disabled={submitting}
-              className="mt-2 inline-flex items-center justify-center gap-2 rounded-full bg-cyan-300 px-5 py-3 text-sm font-medium text-slate-950 transition hover:bg-cyan-200 disabled:cursor-wait disabled:opacity-70"
+              className="mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-300 px-5 py-3 text-sm font-medium text-slate-950 transition hover:bg-cyan-200 disabled:cursor-wait disabled:opacity-70"
             >
               {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               {submitting ? "Signing in" : "Enter clinical workspace"}

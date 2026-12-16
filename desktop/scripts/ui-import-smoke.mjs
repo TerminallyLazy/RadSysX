@@ -2323,7 +2323,8 @@ function uiSmokeInRenderer(fixtures, smokeMode) {
     ]);
 
     const dicomRow = rowContaining("Local DICOMDIR import");
-    const dicomStudyUid = dicomRow?.innerText.match(/Study UID\s+([^\s]+)/)?.[1] ?? null;
+    dicomRow?.querySelector("summary")?.click();
+    const dicomStudyUid = dicomRow?.querySelector('[data-testid="study-uid"]')?.innerText ?? null;
 
     return {
       currentUrl: window.location.href,

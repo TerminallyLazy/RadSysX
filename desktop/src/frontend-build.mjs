@@ -12,6 +12,7 @@ export function frontendBuildFingerprint(workspaceRoot, env) {
   ]));
   const sources = fs.globSync([
     "package-lock.json",
+    "RadSysX-Logo-Light.png",
     "frontend/{app,components,hooks,lib,public,styles,types}/**/*",
     "frontend/{package.json,tsconfig.json,proxy.ts,empty-module.js,*.config.*}",
     "packages/clinical-web/{package.json,src/**/*}",

@@ -5,8 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { DragEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, FileSearch, FolderOpen, Loader2, ShieldCheck, Stethoscope, Upload, X } from "lucide-react";
+import { Activity, FileSearch, FolderOpen, Loader2, ShieldCheck, Upload, X } from "lucide-react";
 
+import { StudyList } from "./StudyList";
 import { clinicalApi, resolveClinicalApiUrl } from "@/lib/clinical/client";
 import type {
   BiomedParseDemoCapabilities,
@@ -86,7 +87,9 @@ export default function WorklistPage() {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const [config, setConfig] = useState<ClinicalPlatformConfig | null>(null);
   const [session, setSession] = useState<SessionClaims | null>(null);
-  const [rows, setRows] = useState<WorklistRow[]>([]);
+  const [list, setList] = useState<{ rows: WorklistRow[]; importId?: string; initialUid?: string }>();
+  const assetsPanel = useRef<HTMLDivElement>(null);
+  const inspectionTrigger = useRef<HTMLElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
@@ -121,6 +124,7 @@ export default function WorklistPage() {
 
   const handleInspectLocalStudy = useCallback(async (row: WorklistRow) => {
     closeInspection();
+    inspectionTrigger.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
     const controller = new AbortController();
     inspection.current = controller;
     const { signal } = controller;
@@ -154,7 +158,7 @@ export default function WorklistPage() {
       if (signal.aborted) return;
       setSession(session);
       setConfig(platform);
-      setRows(worklist.rows);
+      setList({ rows: worklist.rows });
       if (session.scopes.includes("ai.run")) {
         void clinicalApi.getBiomedParseDemoCapabilities(signal).then(capabilities => {
           if (!signal.aborted) setBiomedParseDemoCapabilities(capabilities);
@@ -184,7 +188,12 @@ export default function WorklistPage() {
     };
   }, [router, handleInspectLocalStudy]);
 
-  const headline = config ? `Clinical worklist in ${config.mode} mode` : "Loading worklist…";
+  useEffect(() => {
+    if (localStudyAssets) {
+      assetsPanel.current?.focus({ preventScroll: true });
+      assetsPanel.current?.scrollIntoView({ block: "start" });
+    }
+  }, [localStudyAssets]);
 
   const handleOpenViewer = async (row: WorklistRow) => {
     setLaunchingStudyUid(row.studyInstanceUID);
@@ -255,7 +264,11 @@ export default function WorklistPage() {
     );
     setImportWarnings(response.warnings);
     const worklist = await clinicalApi.getWorklist();
-    setRows(worklist.rows);
+    setList({
+      rows: worklist.rows,
+      importId: response.importId,
+      initialUid: response.importedStudies[0]?.studyInstanceUID,
+    });
   };
 
   const importLocalFiles = async (files: File[]) => {
@@ -381,51 +394,37 @@ export default function WorklistPage() {
   const handleLogout = async () => {
     try {
       await clinicalApi.logout();
-      router.replace("/login");
+      window.location.replace("/login");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to end clinical session.");
     }
   };
 
   return (
-    <div className="min-h-screen overflow-y-auto bg-[#0b1220] text-slate-100">
-      <div className="mx-auto max-w-6xl px-6 py-10">
-        <div className="rounded-3xl border border-cyan-400/30 bg-[radial-gradient(circle_at_top_left,_rgba(34,211,238,0.16),_transparent_42%),linear-gradient(180deg,_rgba(15,23,42,0.96),_rgba(2,6,23,0.98))] p-8 shadow-2xl shadow-cyan-950/30">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2 text-xs uppercase tracking-[0.28em] text-cyan-300/80">
-                <ShieldCheck className="h-4 w-4" />
-                RadSysX Clinical Workspace
+    <div className="min-h-screen bg-[#0b1220] text-slate-100">
+      <div className="mx-auto max-w-6xl px-4 py-5 sm:px-7 sm:py-8">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-700 pb-5">
+          <div>
+            <Link href="/" aria-label="RadSysX home" className="inline-flex items-center gap-2 text-xs font-medium uppercase tracking-[0.16em] text-cyan-200">
+              <ShieldCheck className="size-4" aria-hidden /> RadSysX {config && `· ${config.mode} mode`}
+            </Link>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-white sm:text-3xl">Clinical worklist</h1>
+          </div>
+          {session && (
+            <div className="flex min-w-0 items-center gap-4">
+              <div className="min-w-0 text-sm text-slate-200 [overflow-wrap:anywhere] sm:text-right">
+                {session.name}
+                <div className="text-xs capitalize text-slate-400">{session.roles.join(", ")}</div>
               </div>
-              <h1 className="mt-3 text-3xl font-semibold text-white">{headline}</h1>
-              <p className="mt-3 max-w-3xl text-sm text-slate-300">
-                Open a DICOM study in the viewer or inspect local files to preview images and volume slices.
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              {session && (
-                <div className="text-right text-sm text-slate-300">
-                  <div>{session.name}</div>
-                  <div className="text-xs uppercase tracking-[0.18em] text-slate-500">
-                    {session.roles.join(", ")}
-                  </div>
-                </div>
-              )}
-              <Link
-                href="/"
-                className="rounded-full border border-slate-700 bg-slate-900/60 px-4 py-2 text-sm text-slate-200 transition hover:border-cyan-400/50 hover:text-white"
-              >
-                RadSysX home
-              </Link>
-              <button
-                type="button"
-                onClick={() => void handleLogout()}
-                className="rounded-full border border-cyan-300/30 bg-cyan-300/10 px-4 py-2 text-sm text-cyan-100 transition hover:bg-cyan-300/20"
-              >
+              <button type="button" onClick={handleLogout}
+                className="shrink-0 rounded-lg border border-slate-600 px-4 py-2.5 text-sm text-slate-100 hover:bg-slate-800">
                 Sign out
               </button>
             </div>
-          </div>
+          )}
+        </header>
+        <div className="[overflow-wrap:anywhere]">
+          {!list && !error && <p role="status" className="mt-8 text-slate-300">Loading studies…</p>}
 
           {error && (
             <div role="alert" className="mt-6 rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
@@ -483,7 +482,7 @@ export default function WorklistPage() {
                   type="button"
                   disabled={importing}
                   onClick={() => void handleDesktopLocalImport("files")}
-                  className="inline-flex items-center gap-2 rounded-full border border-cyan-300/30 bg-cyan-300/10 px-4 py-2 text-sm text-cyan-100 transition hover:bg-cyan-300/20 disabled:cursor-wait disabled:opacity-70"
+                  className="inline-flex items-center gap-2 rounded-lg border border-cyan-300/30 bg-cyan-300/10 px-4 py-2 text-sm text-cyan-100 transition hover:bg-cyan-300/20 disabled:cursor-wait disabled:opacity-70"
                 >
                   {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
                   Import files
@@ -492,7 +491,7 @@ export default function WorklistPage() {
                   type="button"
                   disabled={importing}
                   onClick={() => void handleDesktopLocalImport("folder")}
-                  className="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-900/60 px-4 py-2 text-sm text-slate-200 transition hover:border-cyan-400/50 hover:text-white disabled:cursor-wait disabled:opacity-70"
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900/60 px-4 py-2 text-sm text-slate-200 transition hover:border-cyan-400/50 hover:text-white disabled:cursor-wait disabled:opacity-70"
                 >
                   <FolderOpen className="h-4 w-4" />
                   Import folder
@@ -609,6 +608,10 @@ export default function WorklistPage() {
 
           {localStudyAssets && (
             <div
+              ref={assetsPanel}
+              role="region"
+              aria-label="Local study assets"
+              tabIndex={-1}
               data-testid="local-assets-panel"
               className="mt-4 rounded-2xl border border-slate-800 bg-slate-950/70 p-4"
             >
@@ -628,7 +631,7 @@ export default function WorklistPage() {
                     type="button"
                     data-testid="analyze-local-study"
                     onClick={() => void handleAnalyzeLocalStudy(localStudyAssets.studyInstanceUID)}
-                    className="inline-flex items-center gap-2 rounded-full border border-cyan-300/30 bg-cyan-300/10 px-4 py-2 text-sm text-cyan-100 transition hover:bg-cyan-300/20 disabled:cursor-wait disabled:opacity-70"
+                    className="inline-flex items-center gap-2 rounded-lg border border-cyan-300/30 bg-cyan-300/10 px-4 py-2 text-sm text-cyan-100 transition hover:bg-cyan-300/20 disabled:cursor-wait disabled:opacity-70"
                     disabled={analyzingStudyUid === localStudyAssets.studyInstanceUID}
                   >
                     {analyzingStudyUid === localStudyAssets.studyInstanceUID ? (
@@ -641,7 +644,10 @@ export default function WorklistPage() {
                   <button
                     type="button"
                     aria-label="Close local study assets"
-                    onClick={closeInspection}
+                    onClick={() => {
+                      closeInspection();
+                      inspectionTrigger.current?.focus();
+                    }}
                     className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 bg-slate-900/70 text-slate-300 transition hover:border-cyan-400/50 hover:text-white"
                   >
                     <X className="h-4 w-4" />
@@ -661,7 +667,7 @@ export default function WorklistPage() {
                     key={`${finding.label}-${finding.value}-${index}`}
                     className="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2"
                   >
-                    <div className="text-xs uppercase tracking-[0.14em] text-slate-500">
+                    <div className="text-xs uppercase tracking-[0.14em] text-slate-400">
                       {finding.label}
                     </div>
                     <div className="mt-1 break-words text-sm text-slate-100">{finding.value}</div>
@@ -728,7 +734,7 @@ export default function WorklistPage() {
                               ))}
                             </div>
                             <div className="grid gap-1">
-                              <div className="text-xs text-slate-500">
+                              <div className="text-xs text-slate-400">
                                 Slice {previewState.slice + 1} / {Math.max(sliceCount, 1)}
                               </div>
                               <input
@@ -766,7 +772,7 @@ export default function WorklistPage() {
                       <Activity className="h-4 w-4" />
                       Local analysis
                     </div>
-                    <div className="text-xs text-slate-500">
+                    <div className="text-xs text-slate-400">
                       {new Date(localStudyAnalysis.analyzedAt).toLocaleString()}
                     </div>
                   </div>
@@ -800,7 +806,7 @@ export default function WorklistPage() {
                               key={`${analysis.assetId}-${metric.label}-${metric.value}`}
                               className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2"
                             >
-                              <div className="text-xs uppercase tracking-[0.12em] text-slate-500">
+                              <div className="text-xs uppercase tracking-[0.12em] text-slate-400">
                                 {metric.label}
                               </div>
                               <div className="mt-1 break-words text-sm text-slate-100">
@@ -817,78 +823,18 @@ export default function WorklistPage() {
             </div>
           )}
 
-          <div className="mt-8 grid gap-4">
-            {rows.map((row) => (
-              <div
-                data-testid="worklist-row"
-                key={row.studyInstanceUID}
-                className="grid gap-4 rounded-2xl border border-slate-800 bg-slate-950/70 p-5 lg:grid-cols-[1.7fr_1fr_auto]"
-              >
-                <div>
-                  <div className="flex items-center gap-2 text-xs uppercase tracking-[0.2em] text-cyan-300/70">
-                    <Stethoscope className="h-4 w-4" />
-                    {row.modality} study
-                  </div>
-                  <div className="mt-2 text-lg font-medium text-white">{row.description}</div>
-                  <div className="mt-3 flex flex-wrap gap-3 text-sm text-slate-300">
-                    <span>Accession {row.accessionNumber}</span>
-                    <span>Patient {row.patientRef}</span>
-                    <span>Status {row.status}</span>
-                  </div>
-                  <div className="mt-3 text-xs text-slate-400">
-                    Study UID {row.studyInstanceUID}
-                  </div>
-                </div>
-
-                <div className="space-y-2 text-sm text-slate-300">
-                  <div>Priors {row.priorStudyUIDs.length}</div>
-                  <div>
-                    Triage score{" "}
-                    {row.triageScore == null ? "Unavailable" : row.triageScore.toFixed(2)}
-                  </div>
-                  <div>Archive {row.archiveRef}</div>
-                  <div>Updated {new Date(row.lastUpdatedAt).toLocaleString()}</div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-end gap-2 lg:flex-col lg:items-stretch">
-                  {config?.localImagingEnabled && row.archiveRef.startsWith("local://") && (
-                    <button
-                      type="button"
-                      data-testid="inspect-local-study"
-                      onClick={() => void handleInspectLocalStudy(row)}
-                      className="inline-flex items-center justify-center gap-2 rounded-full border border-cyan-300/30 bg-cyan-300/10 px-4 py-3 text-sm font-medium text-cyan-100 transition hover:bg-cyan-300/20 disabled:cursor-wait disabled:opacity-70"
-                      disabled={inspectingStudyUid === row.studyInstanceUID}
-                    >
-                      {inspectingStudyUid === row.studyInstanceUID ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <FileSearch className="h-4 w-4" />
-                      )}
-                      Inspect files
-                    </button>
-                  )}
-                  {row.viewerSupported && (
-                    <button
-                      type="button"
-                      data-testid="open-viewer"
-                      onClick={() => void handleOpenViewer(row)}
-                      className="rounded-full bg-cyan-300 px-5 py-3 text-sm font-medium text-slate-950 transition hover:bg-cyan-200 disabled:cursor-wait disabled:opacity-70"
-                      disabled={launchingStudyUid !== null}
-                    >
-                      {launchingStudyUid === row.studyInstanceUID ? (
-                        <span className="inline-flex items-center gap-2">
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          Launching
-                        </span>
-                      ) : (
-                        "Open viewer"
-                      )}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+          {list && (
+            <StudyList
+              key={list.importId}
+              rows={list.rows}
+              initialUid={list.initialUid}
+              localImaging={Boolean(config?.localImagingEnabled)}
+              launchingUid={launchingStudyUid}
+              inspectingUid={inspectingStudyUid}
+              onOpen={handleOpenViewer}
+              onInspect={handleInspectLocalStudy}
+            />
+          )}
         </div>
       </div>
     </div>
@@ -898,7 +844,7 @@ export default function WorklistPage() {
 function MetricChip({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2">
-      <div className="text-xs uppercase tracking-[0.12em] text-slate-500">{label}</div>
+      <div className="text-xs uppercase tracking-[0.12em] text-slate-400">{label}</div>
       <div className="mt-1 break-words text-sm text-slate-100">{value}</div>
     </div>
   );

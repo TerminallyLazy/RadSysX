@@ -1,70 +1,41 @@
-"use client";
-
+import Image from "next/image";
 import Link from "next/link";
-import { Beaker, ShieldCheck, Workflow } from "lucide-react";
+import { connection } from "next/server";
+import { ArrowRight, UserRound } from "lucide-react";
+import logo from "../../RadSysX-Logo-Light.png";
+import { getAppMode } from "@/lib/env";
 
-import { getPublicAppMode } from "@/lib/env";
-
-const SURFACES = [
-  {
-    title: "Clinical",
-    body:
-      "Governed worklist, opaque launch sessions, audited reporting, AI orchestration, and backend-mediated derived DICOM persistence.",
-    href: "/worklist",
-    icon: ShieldCheck,
-  },
-  {
-    title: "Research",
-    body:
-      "Prototype and experimentation surface. It remains distinct from clinical governance, but the authoritative viewer path is now OHIF.",
-    href: "/login",
-    icon: Beaker,
-  },
-];
-
-export default function Page() {
-  const appMode = getPublicAppMode();
+export default async function Page() {
+  await connection();
+  const mode = getAppMode();
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(34,211,238,0.14),_transparent_38%),linear-gradient(180deg,_#020617,_#0f172a)] px-6 py-12 text-slate-100">
-      <div className="mx-auto max-w-5xl">
-        <section className="rounded-[2rem] border border-cyan-400/20 bg-slate-950/70 p-8 shadow-2xl shadow-cyan-950/20 backdrop-blur">
-          <div className="flex items-center gap-2 text-xs uppercase tracking-[0.28em] text-cyan-300/80">
-            <Workflow className="h-4 w-4" />
-            RadSysX Platform
-          </div>
-          <h1 className="mt-4 text-4xl font-semibold text-white">
-            OHIF is now the only viewer runtime.
-          </h1>
-          <p className="mt-4 max-w-3xl text-sm leading-6 text-slate-300">
-            The bespoke browser viewer and the Next.js fallback `/viewer` route are retired.
-            Governed imaging launches resolve into the dedicated OHIF app, while research and
-            clinical remain separate surfaces with different workflow rules.
-          </p>
-          <div className="mt-6 inline-flex rounded-full border border-cyan-400/20 bg-cyan-300/10 px-4 py-2 text-xs font-medium uppercase tracking-[0.24em] text-cyan-100">
-            Shell mode: {appMode}
-          </div>
-
-          <div className="mt-10 grid gap-4 md:grid-cols-2">
-            {SURFACES.map((surface) => {
-              const Icon = surface.icon;
-              return (
-                <Link
-                  key={surface.title}
-                  href={surface.href}
-                  className="rounded-[1.5rem] border border-slate-800 bg-slate-950/70 p-6 transition hover:border-cyan-400/30 hover:bg-slate-950"
-                >
-                  <div className="flex items-center gap-3 text-cyan-200">
-                    <Icon className="h-5 w-5" />
-                    <span className="text-lg font-medium text-white">{surface.title}</span>
-                  </div>
-                  <p className="mt-4 text-sm leading-6 text-slate-300">{surface.body}</p>
-                </Link>
-              );
-            })}
-          </div>
-        </section>
-      </div>
+    <div className="grid min-h-screen place-items-center bg-[radial-gradient(ellipse_at_top,_#103044,_#07101d_62%)] px-5 py-10 text-slate-100">
+      <section className="w-full max-w-2xl">
+        <div className="flex items-center justify-between gap-4 border-b border-slate-700 pb-5">
+          <Image src={logo} alt="RadSysX" width={166} className="h-auto w-32 sm:w-44" />
+          <span className="text-xs font-medium uppercase tracking-widest text-cyan-200">{mode} mode</span>
+        </div>
+        <h1 className="mt-10 text-3xl font-semibold tracking-tight text-white sm:text-5xl">
+          Imaging workspace
+        </h1>
+        <p className="mt-4 max-w-xl text-base leading-7 text-slate-300">
+          Select a study from the worklist to review DICOM images and reports in OHIF.
+        </p>
+        <div className="mt-8 flex flex-wrap items-center gap-3">
+          <Link href="/worklist" className="inline-flex items-center gap-4 rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-200">
+            Open worklist <ArrowRight className="size-5" aria-hidden />
+          </Link>
+          <Link href="/login" className="inline-flex items-center gap-2 rounded-xl border border-slate-600 px-5 py-3 text-slate-100 hover:bg-slate-800">
+            <UserRound className="size-5" aria-hidden /> Choose account
+          </Link>
+        </div>
+        <p className="mt-10 border-t border-slate-700 pt-5 text-sm leading-6 text-slate-400">
+          {mode === "research"
+            ? "Research tools are experimental. Use synthetic or deidentified studies. Worklist access requires a separate clinical session."
+            : "Local demo accounts are for testing with synthetic or deidentified studies."}
+        </p>
+      </section>
     </div>
   );
 }

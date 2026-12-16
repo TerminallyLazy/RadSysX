@@ -34,6 +34,7 @@ RUN npm run build --workspace viewer && npm run test:security --workspace viewer
 FROM workspace AS shell-build
 ENV RADSYSX_APP_MODE=clinical NEXT_PUBLIC_RADSYSX_APP_MODE=clinical NEXT_PUBLIC_BACKEND_URL="" NEXT_PUBLIC_VIEWER_BASE_URL=/viewer
 COPY packages/ packages/
+COPY RadSysX-Logo-Light.png ./
 COPY frontend/ frontend/
 RUN npm run build --workspace frontend
 
