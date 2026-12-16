@@ -30,6 +30,8 @@
 
 ## Verification
 
+- Run `python3 -m pytest -q -s backend/tests/imaging_benchmark.py` explicitly to measure synthetic 64 MiB volume previews and streaming DICOM retrieval. Keep large files temporary and outside default CI discovery. Compare bytes directly and report timing and traced allocation metrics without hardware-specific pass thresholds.
+
 - `test_clinical_permissions.py` covers missing studies, actor spoofing and rollback of launches, report saves and AI job submissions when an audit insert fails.
 - Run `python3 -m pytest backend/tests/compose_smoke.py -q` explicitly against the local seeded Compose stack only. It creates a clinical session, launches the synthetic cases, verifies QIDO and frame retrieval through nginx and logs out. It writes normal audit events.
 

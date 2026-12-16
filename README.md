@@ -507,6 +507,12 @@ python3 -m pytest backend/tests/test_clinical_platform.py
 
 For the complete backend suite, use the Python 3.12 desktop environment with `backend/requirements-ai.txt` installed. Run `python3 -m pip install numpy` and `python3 -m pytest backend/tests -q`. This includes the research heatmap tests without needing a GPU or model weights.
 
+### Local imaging measurements
+
+Run `python3 -m pytest -q -s backend/tests/imaging_benchmark.py` in the clinical environment. The optional benchmark generates 512 × 512 × 128 synthetic 16-bit volumes and removes them after each check. Allow 300 MiB of temporary disk space. It compares all three preview planes and verifies the returned DICOM instance, pixel and reverse-frame bytes by SHA-256.
+
+Each timing is the median of five warm runs. A separate run records peak Python allocations with `tracemalloc`. These figures exclude fixture creation, process memory outside Python, network transport and viewer rendering. Compare runs on the same host under similar load.
+
 ### Frontend and viewer checks
 
 ```bash
