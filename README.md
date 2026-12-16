@@ -144,14 +144,15 @@ Run `.venv-research/bin/python -m pytest backend/tests/research_runtime.py backe
 
 The research supervisor uses public search terms with NCBI, openFDA and WikEM. Keep patient details out of those queries. PubMed abstracts match the PMID of each article. Only canonical PubMed and PMC links are accepted for article lookup. Full text depends on availability through the [PMC OAI service](https://pmc.ncbi.nlm.nih.gov/tools/oai/). A drug label match requires independent review of the linked source.
 
+For a single public or synthetic research question, run `.venv-research/bin/python -m backend.main` and enter it on stdin. The CLI uses the shared supervisor with MCP disabled and may incur provider charges. Importing the module runs no example query.
+
 ### Chat and MCP
 
 Follow the [research MCP guide](backend/mcp/README.md) to configure `FHIR_BASE_URL` and optional `FHIR_ACCESS_TOKEN` for a synthetic service. Research tool results may enter model context.
 
-- direct chat via `backend/chat_interface.py`
-- MCP-backed tool discovery and execution
-- FHIR-oriented MCP tools in `backend/mcp/fhir_server.py`
-- MCP installation flows in `backend/mcp/installer.py`
+- `POST /chat` and `POST /chat/stream` use the optional research OpenAI client.
+- `GET /tools` lists the available FHIR and literature operations. `POST /execute_tool` accepts `search_medical_literature` with a public `query` or list of PMIDs and an optional `retmax` in `params`.
+- Unknown tools return HTTP 404. `POST /mcp/install` returns HTTP 501. Installing MCP servers over the research API is unsupported.
 
 ### Research imaging and AI
 

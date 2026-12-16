@@ -1,144 +1,85 @@
-"""
-Chat interface module for RadSysX.
-
-This module provides a simple interface for interacting with various 
-language models including OpenAI and Google models.
-"""
-
-from typing import Dict, List, Optional, Any, AsyncGenerator
+"""Direct OpenAI chat for the optional research surface."""
 import os
-import json
-import logging
-from pydantic import BaseModel
+import re
+from collections.abc import AsyncIterator
+from functools import cache
 
+from langchain_core.messages import HumanMessage
 from langchain_openai import ChatOpenAI
-from langchain_core.messages import HumanMessage, AIMessage
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
 
-# Chat interface singleton
-_chat_interface = None
+_PRIVATE = re.compile(r"<(/?)(think|thinking|analysis)\b[^>]*>", re.IGNORECASE)
+
+
+async def _answer_text(chunks) -> AsyncIterator[str]:
+    """Withhold private text even when the provider splits a tag between chunks."""
+    pending = ""
+    hidden = []
+    async for chunk in chunks:
+        pending += chunk.text
+        while pending:
+            start = pending.find("<")
+            if start == -1:
+                if not hidden:
+                    yield pending
+                pending = ""
+                break
+            if start and not hidden:
+                yield pending[:start]
+            pending = pending[start:]
+            if ">" not in pending:
+                break
+            tag = _PRIVATE.match(pending)
+            if tag:
+                name = tag[2].lower()
+                if not tag[1]:
+                    hidden.append(name)
+                elif hidden and name == hidden[-1]:
+                    hidden.pop()
+                pending = pending[tag.end():]
+            else:
+                if not hidden:
+                    yield "<"
+                pending = pending[1:]
+    if pending and not hidden and not re.match(r"</?(?:think|analysis)", pending, re.I):
+        yield pending
+
 
 class ChatInterface:
-    """
-    A class that provides a unified interface for interacting with different LLM providers.
-    """
-    
     def __init__(self):
-        """Initialize the chat interface with available model providers."""
-        self.openai_client = self._initialize_openai()
-        # Could add other providers here (Google, etc.)
-    
-    def _initialize_openai(self) -> Optional[ChatOpenAI]:
-        """Initialize OpenAI client if API key is available."""
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            logger.warning("OpenAI API key not found. OpenAI chat functionality will be unavailable.")
-            return None
-        
-        return ChatOpenAI(
-            model="gpt-4o-mini",  # Default model
-            temperature=0.7,
-            streaming=True
-        )
-    
-    async def chat(self, message: str, model_provider: str = "openai", 
-                  model_name: Optional[str] = None) -> str:
-        """
-        Send a message to the specified LLM and get a response.
-        
-        Args:
-            message: The user message to send
-            model_provider: The provider to use ('openai' or 'google')
-            model_name: Optional specific model name to use
-            
-        Returns:
-            The model's response as text
-        """
-        if model_provider == "openai":
-            if not self.openai_client:
-                return "OpenAI API is not configured. Please set OPENAI_API_KEY environment variable."
-            
-            client = self.openai_client
-            if model_name:
-                # Create a new client with the specified model
-                client = ChatOpenAI(model=model_name, temperature=0.7)
-            
-            result = await client.ainvoke([HumanMessage(content=message)])
-            return result.content
-        
-        # Could handle other providers here
-        return f"Provider {model_provider} is not supported yet."
-    
+        self.openai_client = self._client("gpt-4o-mini") if os.getenv("OPENAI_API_KEY") else None
+
+    @staticmethod
+    def _client(model):
+        return ChatOpenAI(model=model, temperature=0.7, streaming=True)
+
+    async def chat(self, message: str, model_provider: str = "openai", model_name: str | None = None) -> str:
+        return "".join([text async for text in self.stream_chat(message, model_provider, model_name)])
+
     async def stream_chat(self, message: str, model_provider: str = "openai",
-                         model_name: Optional[str] = None) -> AsyncGenerator[str, None]:
-        """
-        Stream a response from the LLM.
-        
-        Args:
-            message: The user message to send
-            model_provider: The provider to use ('openai' or 'google') 
-            model_name: Optional specific model name to use
-            
-        Yields:
-            Chunks of the response as they become available
-        """
-        if model_provider == "openai":
-            if not self.openai_client:
-                yield "OpenAI API is not configured. Please set OPENAI_API_KEY environment variable."
-                return
-            
-            client = self.openai_client
-            if model_name:
-                # Create a new client with the specified model and streaming enabled
-                client = ChatOpenAI(model=model_name, temperature=0.7, streaming=True)
-            
-            async for chunk in client.astream([HumanMessage(content=message)]):
-                # Extract the content from the chunk
-                if chunk.content:
-                    yield chunk.content
-        
-        # Could handle other providers here
-        else:
-            yield f"Provider {model_provider} is not supported yet."
-            
-    def get_available_tools(self) -> List[Dict[str, Any]]:
-        """
-        Get a list of available tools that can be used by agents.
-        
-        Returns:
-            A list of tool definitions with name, description, type, and category.
-        """
-        # Example general tools (can be expanded)
-        return [
-            {
-                "name": "search_web",
-                "description": "Search the web for information on a topic",
-                "type": "function",
-                "category": "general"
-            },
-            {
-                "name": "search_medical_literature",
-                "description": "Search medical literature databases for information",
-                "type": "function",
-                "category": "medical"
-            }
-        ]
+                          model_name: str | None = None) -> AsyncIterator[str]:
+        if model_provider != "openai":
+            yield "The selected research chat provider is unavailable."
+            return
+        if not self.openai_client:
+            yield "OpenAI chat is not configured."
+            return
+        client = self._client(model_name) if model_name else self.openai_client
+        async for text in _answer_text(client.astream([HumanMessage(content=message)])):
+            yield text
+
+    def get_available_tools(self) -> list[dict]:
+        return [{
+            "name": "search_medical_literature",
+            "description": "Retrieve PubMed summaries and abstracts for a public query or PMID list.",
+            "type": "function",
+            "category": "medical",
+        }]
 
 
-def initialize_chat_interface() -> ChatInterface:
-    """Initialize and return the chat interface singleton."""
-    global _chat_interface
-    if _chat_interface is None:
-        _chat_interface = ChatInterface()
-    return _chat_interface
-
-
+@cache
 def get_chat_interface() -> ChatInterface:
-    """Get the existing chat interface singleton or initialize it if needed."""
-    global _chat_interface
-    if _chat_interface is None:
-        return initialize_chat_interface()
-    return _chat_interface
+    return ChatInterface()
+
+
+initialize_chat_interface = get_chat_interface

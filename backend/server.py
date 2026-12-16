@@ -237,9 +237,9 @@ async def _initialize_fhir_server(server: Any) -> Any:
 async def _execute_fhir_tool_request(tool_name: str, params: dict[str, Any]) -> Any:
     if tool_name == "list_fhir_resources":
         return await fhir_server.list_resources("", None)
-    if tool_name in {"get_patient_demographics", "get_medication_list", "search_fhir_resources"}:
+    if tool_name in FHIR_TOOLS:
         return await fhir_server.call_tool(tool_name, params)
-    raise ValueError(f"Unknown FHIR tool: {tool_name}")
+    raise ValueError("Unknown FHIR tool.")
 
 # ✅ Enable CORS (Allow frontend to call API)
 app.add_middleware(
@@ -260,17 +260,12 @@ class FHIRToolRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str
-    model_provider: Optional[str] = "openai"  # 'openai' or 'google'
+    model_provider: str = "openai"
     model_name: Optional[str] = None
 
 class ToolRequest(BaseModel):
     tool_name: str
     params: Dict[str, Any] = {}
-
-class MCPServerInstallRequest(BaseModel):
-    server_name: str
-    args: Optional[List[str]] = None
-    env: Optional[List[str]] = None
 
 # ✅ Expose the query-processing endpoint
 @research_router.post("/process")
@@ -864,152 +859,85 @@ async def fhir_tool(request: FHIRToolRequest):
     try:
         result = await _execute_fhir_tool_request(request.tool, request.params)
         return {"result": result}
-    except ValueError as exc:
+    except ValueError:
         return {"error": "Invalid FHIR tool request."}
-    except Exception as e:
-        print("Error executing FHIR tool. Please try again later.")
-        return {"error": "Error executing FHIR tool. Please try again later."}
+    except Exception:
+        return {"error": "FHIR tool unavailable."}
 
 
-# Chat endpoint - provides direct access to LLM
 @research_router.post("/chat")
 async def chat(request: ChatRequest):
-    """API endpoint for direct chat with LLM."""
     try:
-        interface = get_chat_interface()
-        response = await interface.chat(
-            message=request.message,
-            model_provider=request.model_provider,
-            model_name=request.model_name
-        )
+        response = await get_chat_interface().chat(**request.model_dump())
         return {"response": response}
-    except Exception as e:
-        print("Error in chat. Please try again later.")
-        return {"error": "Error in chat. Please try again later."}
+    except Exception:
+        return {"error": "Research chat unavailable."}
 
 
-# Chat streaming endpoint
 @research_router.post("/chat/stream")
 async def chat_stream(request: ChatRequest):
-    """API endpoint to stream chat responses as they become available."""
-    
     async def stream_generator():
         try:
-            interface = get_chat_interface()
-            async for chunk in interface.stream_chat(
-                message=request.message,
-                model_provider=request.model_provider,
-                model_name=request.model_name
-            ):
+            async for chunk in get_chat_interface().stream_chat(**request.model_dump()):
                 if chunk:
                     yield f"data: {json.dumps({'chunk': chunk})}\n\n"
-            
-            # Signal that the stream is complete
-            yield "data: [DONE]\n\n"
-        except Exception as e:
-            print("Error in streaming chat. Please try again later.")
-            yield f"data: {json.dumps({'error': 'Error in streaming chat. Please try again later.'})}\n\n"
-            yield "data: [DONE]\n\n"
-    
+        except Exception:
+            yield 'data: {"error": "Research chat unavailable."}\n\n'
+        yield "data: [DONE]\n\n"
+
     return StreamingResponse(
-        stream_generator(),
-        media_type="text/event-stream"
+        stream_generator(), media_type="text/event-stream", headers={"Cache-Control": "no-store"},
     )
 
 
-# MCP Tool execution endpoint
+FHIR_TOOLS = {
+    "list_fhir_resources": "List accessible FHIR resources.",
+    "get_patient_demographics": "Read demographics for a configured research patient ID.",
+    "get_medication_list": "List medication requests for a configured research patient ID.",
+    "search_fhir_resources": "Search a FHIR resource_type using a params object.",
+}
+
+
 @research_router.post("/execute_tool")
 async def execute_tool(request: ToolRequest):
-    """API endpoint to execute an MCP tool directly."""
+    if request.tool_name in FHIR_TOOLS:
+        return await fhir_tool(FHIRToolRequest(tool=request.tool_name, params=request.params))
+    if request.tool_name != "search_medical_literature":
+        raise HTTPException(404, "Research tool unavailable.")
+    if "query" not in request.params or request.params.keys() - {"query", "retmax"}:
+        raise HTTPException(400, "Invalid literature search parameters.")
     try:
-        tool_name = request.tool_name
-        params = request.params
-        
-        # Support FHIR tools
-        if tool_name in ["list_fhir_resources", "get_patient_demographics", "get_medication_list", "search_fhir_resources"]:
-            # Reuse the FHIR tool endpoint
-            fhir_request = FHIRToolRequest(tool=tool_name, params=params)
-            result = await fhir_tool(fhir_request)
-            return result
-        
-        # Support for other MCP tools
-        elif tool_name in ["search_web", "search_medical_literature"]:
-            # Mock implementation for now
-            result = f"Executed {tool_name} with parameters: {json.dumps(params)}"
-            # In a real implementation, this would call the appropriate MCP server
-            
-            # Example of a real implementation for search_web:
-            # result = await mcp_client.execute_tool("brave-search", "mcp1_brave_web_search", {
-            #     "query": params.get("query", "")
-            # })
-            return result
+        if __package__:
+            from .tools.researcher import fetch_pubmed_details
         else:
-            return f"Unknown tool: {tool_name}. Available tools can be found via the /tools endpoint."
-    except Exception as e:
-        print("Error executing tool.")
-        return "Error executing tool. Please try again later."
+            from tools.researcher import fetch_pubmed_details
+        result = await fetch_pubmed_details.ainvoke(request.params)
+    except ImportError:
+        raise HTTPException(503, "Research dependencies unavailable.") from None
+    except ValueError:
+        raise HTTPException(400, "Invalid literature search parameters.") from None
+    except Exception:
+        raise HTTPException(502, "Literature search unavailable.") from None
+    return {"result": result}
 
 
-# List available tools
 @research_router.get("/tools")
 async def list_tools():
-    """API endpoint to list all available MCP tools."""
     try:
-        # Define FHIR-specific tools with rich metadata
-        fhir_tools = [
-            {
-                "name": "list_fhir_resources",
-                "description": "Lists all available FHIR resources that can be accessed",
-                "type": "function",
-                "category": "fhir"
-            },
-            {
-                "name": "get_patient_demographics",
-                "description": "Get demographics for a patient. Input should be a patient ID (e.g., 'example' for test data).",
-                "type": "function",
-                "category": "fhir"
-            },
-            {
-                "name": "get_medication_list",
-                "description": "Get medication list for a patient. Input should be a patient ID (e.g., 'example' for test data).",
-                "type": "function",
-                "category": "fhir"
-            },
-            {
-                "name": "search_fhir_resources",
-                "description": "Search FHIR resources. Requires resource_type (e.g., 'Patient', 'Medication') and params object.",
-                "type": "function",
-                "category": "fhir"
-            }
-        ]
-        
-        # Get the regular tools from the chat interface
-        interface = get_chat_interface()
-        regular_tools = interface.get_available_tools()
-        
-        # Combine all tools
-        all_tools = fhir_tools + regular_tools if regular_tools else fhir_tools
-        
-        return all_tools
-    except Exception as e:
-        print("Error listing tools. Please try again later.")
-        return {"error": "Error listing tools. Please try again later."}
+        available = get_chat_interface().get_available_tools()
+        if getattr(fhir_server, "available", True):
+            available.extend(
+                {"name": name, "description": description, "type": "function", "category": "fhir"}
+                for name, description in FHIR_TOOLS.items()
+            )
+        return available
+    except Exception:
+        return {"error": "Unable to list research tools."}
 
 
-# MCP Server installation endpoint
 @research_router.post("/mcp/install")
-async def install_mcp_server(request: MCPServerInstallRequest):
-    """API endpoint to install additional MCP servers."""
-    try:
-        server_name = request.server_name
-        args = request.args or []
-        env = request.env or []
-        
-        # This would call the MCP installer module
-        # For now, just return a mock response
-        return {"status": f"MCP server installation requested for {server_name}"}
-    except Exception as e:
-        return {"error": "Error installing MCP server. Please try again later."}
+async def install_mcp_server():
+    raise HTTPException(501, "Installing MCP servers through the API is unsupported.")
 
 
 if RESEARCH_RUNTIME:

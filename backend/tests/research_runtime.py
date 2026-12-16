@@ -87,3 +87,74 @@ def test_nifti_uploads_preserve_shape_and_values_without_a_model(tmp_path, monke
         assert response.status_code == 200
         np.testing.assert_array_equal(volumes[-1], values)
         assert volumes[-1].dtype == np.float32
+
+
+def test_research_cli_import_is_inert_and_explicit_input_reuses_supervisor(monkeypatch, tmp_path, capsys):
+    import asyncio
+    import io
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-research-test")
+    from backend import main, radsysx
+
+    async def stream(question, mcp_enabled):
+        assert question == "Synthetic" and mcp_enabled is False
+        yield {"chunk": "Public answer"}
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(radsysx, "stream_query", stream)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("Synthetic\n"))
+    asyncio.run(main.main())
+    assert capsys.readouterr().out.strip() == "Public answer"
+    assert not list(tmp_path.iterdir())
+    cli = Path(main.__file__)
+    for mode in ("clinical", "pilot", "research"):
+        result = subprocess.run([sys.executable, str(cli)], env={"RADSYSX_APP_MODE": mode}, input="",
+                                capture_output=True, text=True, timeout=10)
+        assert result.returncode != 0
+        assert ("stdin" if mode == "research" else "unavailable") in result.stderr
+        assert not result.stdout
+
+
+def test_research_chat_keeps_private_content_out_of_both_transports(monkeypatch):
+    from langchain_core.messages import AIMessageChunk
+    from backend import chat_interface, server
+
+    async def generate(self, messages):
+        assert messages[0].content == "Synthetic"
+        for text in ["Answer ", "<th", "ink>hidden <analysis>", "inner</analysis></thi", "nk>2 < 3 ", "<analysis>hidden"]:
+            yield AIMessageChunk(content=text)
+
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-research-test")
+    monkeypatch.setattr(ChatOpenAI, "astream", generate)
+    monkeypatch.setattr(server, "get_chat_interface", chat_interface.ChatInterface)
+    client = TestClient(server.app)
+    request = {"message": "Synthetic"}
+    answer = client.post("/chat", json=request).json()["response"]
+    assert answer == "Answer 2 < 3 "
+    streamed = client.post("/chat/stream", json=request)
+    assert streamed.headers["cache-control"] == "no-store"
+    chunks = streamed.text.strip().split("\n\n")
+    assert chunks[-1] == "data: [DONE]"
+    assert "".join(json.loads(chunk[6:])["chunk"] for chunk in chunks[:-1]) == answer
+    response = client.post("/chat", json={**request, "model_provider": "private-token"})
+    assert "private-token" not in response.text
+
+
+def test_research_tools_catalog_and_real_dispatch_do_not_confirm_mock_operations(monkeypatch):
+    from backend import server
+    from backend.tools import researcher
+
+    async def lookup(params):
+        assert params == {"query": "synthetic"}
+        return {"result": {"uids": ["1"]}}
+
+    monkeypatch.setattr(type(researcher.fetch_pubmed_details), "ainvoke", staticmethod(lookup))
+    client = TestClient(server.app)
+    assert [tool["name"] for tool in client.get("/tools").json()] == ["search_medical_literature"]
+    request = {"tool_name": "search_medical_literature", "params": {"query": "synthetic"}}
+    assert client.post("/execute_tool", json=request).json()["result"]["result"]["uids"] == ["1"]
+    assert client.post("/execute_tool", json={**request, "params": {"type": "tool_call"}}).status_code == 400
+    for name in ("search_web", "private-token"):
+        response = client.post("/execute_tool", json={**request, "tool_name": name})
+        assert response.status_code == 404 and "private-token" not in response.text
+    response = client.post("/mcp/install", json={"server_name": "private-token"})
+    assert response.status_code == 501 and "private-token" not in response.text

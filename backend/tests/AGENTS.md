@@ -35,6 +35,8 @@
 
 - Run `.venv-research/bin/python -m pytest backend/tests/research_runtime.py backend/tests/test_fhir_mcp.py backend/tests/research_tools.py -q` separately in the resolved research environment. This check constructs the actual graph with synthetic model output and blocks network access.
 
+- The isolated research suite also checks inert CLI import, mode enforcement, tool dispatch, provider text filtering across chunk boundaries, and source-specific public lookups without contacting a hosted model.
+
 ## Child DOX Index
 
 ## Security regression suite
