@@ -24,6 +24,7 @@
 
 ## Work Guidance
 
+- Keep the clinical shell independent of remote fonts and stylesheets. Use system fonts when local Inter is unavailable.
 - Use existing TypeScript strict-mode patterns.
 - The shell uses React 19 and native ES modules. Keep one typed Tailwind configuration and a single PostCSS pipeline in `postcss.config.mjs`. The Next.js config is `next.config.mjs`. Keep it independent of the pinned OHIF runtime. Run the ESLint CLI with the workspace flat config in `eslint.config.mjs`.
 - Keep clinical pages study-centric and backend-authoritative.

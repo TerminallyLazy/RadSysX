@@ -166,7 +166,7 @@ export class LiveController {
       this.applyProviderSelection();
       // Text configuration is independent of voice availability and does not load a model catalog.
       try {
-        if (!this.researchSettings && !this.credentialsBusy) {
+        if (capabilities.availability !== 'disabled' && !this.researchSettings && !this.credentialsBusy) {
           const settings = await request<AIResearchSettings>('/api/ai/sidebar/research-settings');
           if (Array.isArray(settings.providers)) this.researchSettings = settings;
         }

@@ -463,6 +463,21 @@ test('tiny audio chunks cannot create an unbounded number of scheduled source no
   } finally { globalThis.AudioContext = previous; }
 });
 
+test('a disabled clinical runtime does not request research settings', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url);
+    return Response.json({ availability: 'disabled', reason: 'Disabled by this runtime.' });
+  });
+  const controller = new LiveController({ context: () => ({ targetId: 'same-target' }) }, { addEventListener() {}, removeEventListener() {} });
+  try {
+    await tick();
+    assert.deepEqual(calls, ['/api/ai/sidebar/capabilities']);
+    assert.equal(controller.status, 'unavailable');
+    assert.equal(controller.session, undefined);
+  } finally { controller.dispose(); }
+});
+
 test('provider discovery can retry after authentication without allocating or attesting a conversation', async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
