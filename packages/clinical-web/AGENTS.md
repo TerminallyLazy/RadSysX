@@ -13,6 +13,7 @@
 - `src/contracts.ts` must mirror the backend clinical contract models in `backend/clinical/contracts.py`.
 - `src/client.ts` should call governed backend endpoints with cookies included and should not invent browser-local clinical state.
 - Use neutral filenames for derived DICOM uploads. `REGISTER_DERIVED` records a reference. Only `STORE_SR` and `STORE_SEG` record archive confirmation. Inspect `result.stored` and `result.warnings` for partial success.
+- `viewerSupported` on the imported batch, worklist and workspace tells clients when to offer a DICOM viewer launch. The server checks availability again before issuing a session.
 - Use optional abort signals for worklist and inspection reads. Keep authenticated results out of browser caches and error messages free of raw API response bodies. Validate local login return paths with `getLoginReturnPath` before navigation.
 - `src/client.ts` owns the browser client for backend local imaging import, imported-study asset summaries/previews/preview controls/technical analysis, API URL resolution, and relative-path preservation for folder/DICOMDIR uploads from browser `webkitRelativePath` and Electron `radsysxRelativePath`.
 - `src/client.ts` owns the shared browser client methods for the owned AI sidebar session/capability/history/context/approval/cancel contracts and typed Live media/event envelopes.

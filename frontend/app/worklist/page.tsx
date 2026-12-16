@@ -851,7 +851,7 @@ export default function WorklistPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-2 lg:flex-col lg:items-stretch">
-                  {row.archiveRef.startsWith("local://") && (
+                  {config?.localImagingEnabled && row.archiveRef.startsWith("local://") && (
                     <button
                       type="button"
                       data-testid="inspect-local-study"
@@ -867,8 +867,7 @@ export default function WorklistPage() {
                       Inspect files
                     </button>
                   )}
-                  {(!row.archiveRef.startsWith("local://") ||
-                    !["NIFTI", "IMG"].includes(row.modality.toUpperCase())) && (
+                  {row.viewerSupported && (
                     <button
                       type="button"
                       data-testid="open-viewer"

@@ -233,6 +233,7 @@ class ImagingLaunchResolveResponse(ClinicalModel):
 
 
 class WorklistRow(ClinicalModel):
+    viewer_supported: bool
     study_instance_uid: str = Field(alias="studyInstanceUID")
     accession_number: str
     patient_ref: str
@@ -253,6 +254,7 @@ class WorklistResponse(ClinicalModel):
 
 
 class LocalImagingImportedStudy(ClinicalModel):
+    viewer_supported: bool
     study_instance_uid: str = Field(alias="studyInstanceUID")
     accession_number: str = Field(alias="accessionNumber")
     modality: str

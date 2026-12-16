@@ -741,8 +741,9 @@ async function runLocalStartNonDicomSmoke(cdp, publicBaseUrl) {
     `window.location.pathname === "/worklist" &&
       Array.from(document.querySelectorAll('[data-testid="worklist-row"]'))
         .some((row) => row.innerText.includes("Local NIFTI import") &&
-          Boolean(row.querySelector('[data-testid="inspect-local-study"]')))`,
-    "local-start non-DICOM worklist row",
+          Boolean(row.querySelector('[data-testid="inspect-local-study"]')) &&
+          !row.querySelector('[data-testid="open-viewer"]'))`,
+    "inspection-only non-DICOM worklist row",
     90000,
   );
   await evaluateInRenderer(cdp, `(${clickLocalNiftiInspectInRenderer.toString()})()`, 30000);

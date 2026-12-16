@@ -38,6 +38,7 @@ from .contracts import (
     StudyWorkspace,
     ViewerFeatureFlags,
     ViewerRuntime,
+    WorklistRow,
     WorklistResponse,
     WorkflowMode,
     parse_iso_z,
@@ -86,6 +87,13 @@ class ClinicalPlatformService:
                 raise HTTPException(status_code=409, detail="Local import cannot replace an archive study.")
             return result
 
+    def _resolve_viewer_support(self, rows: list[WorklistRow]) -> None:
+        local = [row for row in rows if row.archive_ref.startswith("local://")]
+        if local:
+            available = self.local_imaging.viewer_studies(local[0].study_instance_uid if len(local) == 1 else None)
+            for row in local:
+                row.viewer_supported = row.study_instance_uid in available
+
     async def launch_imaging(
         self,
         request: ImagingLaunchRequest,
@@ -98,6 +106,11 @@ class ClinicalPlatformService:
         worklist_row = await run_in_threadpool(self._repository.get_worklist_row, request.study_instance_uid)
         if worklist_row is None:
             raise HTTPException(status_code=404, detail="Study was not found on the worklist.")
+
+        if not worklist_row.viewer_supported:
+            await run_in_threadpool(self._resolve_viewer_support, [worklist_row])
+            if not worklist_row.viewer_supported:
+                raise HTTPException(409, "No local DICOM instances are available. Inspect the imported files instead.")
 
         signed_at = utc_now()
         expires_at = signed_at + timedelta(seconds=self._settings.launch_ttl_seconds)
@@ -197,6 +210,7 @@ class ClinicalPlatformService:
                 row.last_updated_at,
             ),
         )
+        self._resolve_viewer_support(rows)
         self._repository.add_audit_event(
             self._build_audit_event(
                 actor_user_id=actor.username,
@@ -220,6 +234,7 @@ class ClinicalPlatformService:
         workspace = self._repository.get_study_workspace(study_uid)
         if workspace.worklist_row is None:
             raise HTTPException(status_code=404, detail="Study was not found on the worklist.")
+        self._resolve_viewer_support([workspace.worklist_row])
         if "report.read" not in actor.scopes:
             workspace.reports = []
         if "audit.read" not in actor.scopes:

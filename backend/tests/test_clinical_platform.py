@@ -437,6 +437,71 @@ def test_local_imaging_import_registers_dicom_and_nifti_worklist_row(
     assert "DO-NOT-LOG" not in manifest_text
 
 
+@pytest.mark.parametrize("kind", ["index", "nrrd", "incomplete", "dicom"])
+def test_local_viewer_requires_a_registered_complete_dicom(monkeypatch, tmp_path, kind):
+    login()
+    monkeypatch.setattr(server_module.settings, "local_imaging_enabled", True)
+    monkeypatch.setattr(server_module.settings, "local_imaging_storage_dir", str(tmp_path))
+    name, data = {
+        "index": ("DICOMDIR", make_test_dicomdir_bytes()),
+        "nrrd": ("volume.nrrd", make_test_nrrd_bytes()),
+        "incomplete": ("partial.dcm", make_test_dicom_bytes(study_uid="2.25.5031", series_uid="")),
+        "dicom": ("study.dcm", make_test_dicom_bytes(study_uid="2.25.5032")),
+    }[kind]
+    response = client.post("/api/local-imaging/import", files={"files": (name, data, "application/octet-stream")})
+    assert response.status_code == 200
+    imported = response.json()["importedStudies"][0]
+    uid = imported["studyInstanceUID"]
+    supported = kind == "dicom"
+    assert imported["viewerSupported"] is supported
+    assert client.get(f"/api/local-imaging/studies/{uid}/assets").status_code == 200
+    workspace = client.get(f"/api/studies/{uid}/workspace").json()
+    assert workspace["worklistRow"]["viewerSupported"] is supported
+
+    def viewer_available():
+        rows = client.get("/api/worklist").json()["rows"]
+        return next(row["viewerSupported"] for row in rows if row["studyInstanceUID"] == uid)
+
+    def launch():
+        return client.post("/api/imaging/launch", json={"studyInstanceUID": uid})
+
+    assert viewer_available() is supported
+    assert launch().status_code == (200 if supported else 409)
+    if supported:
+        replacement = client.post("/api/local-imaging/import", files={"files": ("same.dcm", data, "application/dicom")})
+        assert replacement.status_code == 200 and viewer_available()
+        next(tmp_path.glob("import-*/*-same.dcm")).unlink()
+        assert not viewer_available()
+        assert launch().status_code == 409
+
+
+def test_worklist_reuses_only_registered_manifest_summaries(monkeypatch, tmp_path):
+    login()
+    monkeypatch.setattr(server_module.settings, "local_imaging_enabled", True)
+    monkeypatch.setattr(server_module.settings, "local_imaging_storage_dir", str(tmp_path))
+    uids = {f"2.25.505{i}" for i in range(10)}
+    for uid in uids:
+        data = make_test_dicom_bytes(study_uid=uid)
+        response = client.post("/api/local-imaging/import", files={"files": ("test.dcm", data, "application/dicom")})
+        assert response.status_code == 200
+
+    def available():
+        rows = client.get("/api/worklist").json()["rows"]
+        return {row["studyInstanceUID"] for row in rows if row["viewerSupported"]} & uids
+
+    assert available() == uids
+    with patch.object(Path, "read_text", side_effect=AssertionError("reread unchanged manifest")):
+        assert available() == uids
+    path = next(tmp_path.glob("import-*/manifest.json"))
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    uid = manifest["studies"][0]["studyInstanceUID"]
+    manifest["files"][0]["sopInstanceUID"] = None
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert available() == uids - {uid}
+    monkeypatch.setattr(server_module.settings, "local_imaging_enabled", False)
+    assert not available()
+
+
 def test_local_imaging_study_assets_describe_nifti_gz_nrrd_and_images(
     monkeypatch,
     tmp_path,

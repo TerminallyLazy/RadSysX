@@ -962,6 +962,37 @@ def test_pending_approvals_count_toward_tool_cap_and_close_cancels_them(live):
     asyncio.run(scenario())
 
 
+def test_live_study_aliases_survive_reordering_and_never_switch_studies(live, monkeypatch):
+    async def scenario():
+        runtime = runtime_for(live)
+        first, second = live.repository.list_worklist()
+        inspect_only = first.model_copy(update={"viewer_supported": False, "study_instance_uid": "2.25.41"})
+        worklist = Mock(side_effect=[
+            SimpleNamespace(rows=[first, inspect_only, second]),
+            SimpleNamespace(rows=[second, first]),
+            SimpleNamespace(rows=[second]),
+        ])
+        monkeypatch.setattr(live.service.clinical, "get_worklist", worklist)
+
+        async def studies(identifier):
+            await runtime.schedule_tool(call("viewer_get_state", identifier))
+            await drain_tools(runtime)
+            return live.provider.responses[-1].response["result"]["studies"]
+
+        initial = await studies("initial")
+        assert [row["label"] for row in initial] == ["Worklist study 1", "Worklist study 3"]
+        a, b = [row["studyId"] for row in initial]
+        assert runtime.study_aliases == {a: first.study_instance_uid, b: second.study_instance_uid}
+        assert [row["studyId"] for row in await studies("reordered")] == [b, a]
+        assert [row["studyId"] for row in await studies("removed")] == [b]
+        assert a not in runtime.study_aliases
+        runtime.actor.scopes = [scope for scope in runtime.actor.scopes if scope != "study.read"]
+        assert await studies("no-access") == []
+        assert not runtime.study_aliases and worklist.call_count == 3
+        await runtime.close("closed")
+    asyncio.run(scenario())
+
+
 def test_study_launch_url_goes_only_to_renderer(live):
     async def scenario():
         runtime = runtime_for(live)

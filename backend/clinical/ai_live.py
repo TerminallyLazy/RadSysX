@@ -865,8 +865,21 @@ class LiveRuntime:
             elif name == "viewer_get_state":
                 result = {"state": safe_state(self.check()["viewerContext"].get("state", {}))}
                 result["imageAvailability"] = self.media_context()
-                self.study_aliases = {f"study-{i}": row.study_instance_uid for i, row in enumerate(self.service.clinical_repository.list_worklist())}
-                result["studies"] = [{"studyId": key, "label": f"Worklist study {i + 1}"} for i, key in enumerate(self.study_aliases)]
+                rows = []
+                if "study.read" in self.actor.scopes:
+                    worklist = await asyncio.to_thread(self.service.clinical.get_worklist, self.actor, "live-sidebar")
+                    self.check()
+                    rows = worklist.rows
+                # A position is a display label. Never retarget an issued alias when the list changes.
+                previous = {uid: key for key, uid in self.study_aliases.items()}
+                self.study_aliases = {}
+                result["studies"] = []
+                for number, row in enumerate(rows, start=1):
+                    if not row.viewer_supported:
+                        continue
+                    key = previous.get(row.study_instance_uid) or f"study-{uuid4().hex}"
+                    self.study_aliases[key] = row.study_instance_uid
+                    result["studies"].append({"studyId": key, "label": f"Worklist study {number}"})
             elif name == "study_open":
                 if "study.read" not in self.actor.scopes or args["studyId"] not in self.study_aliases:
                     raise HTTPException(403, "Choose an available worklist study.")

@@ -148,6 +148,7 @@ class LocalImagingImporter:
     ) -> None:
         self._settings = settings
         self._archive_refs = archive_refs
+        self._viewer_index = lru_cache(maxsize=1024)(self._batch_viewer_studies)
 
     @contextmanager
     def stage_uploads(self, uploads: list[LocalImagingUploadPart]) -> Iterator[LocalImagingImportResponse]:
@@ -309,6 +310,11 @@ class LocalImagingImporter:
                 accession_number = f"{accession_number}-{len(studies) + 1}"
 
             summary = LocalImagingImportedStudy(
+                viewer_supported=any(
+                    file.format == "dicom" and file.study_instance_uid == study_uid
+                    and file.series_instance_uid and file.sop_instance_uid
+                    for file in files
+                ),
                 study_instance_uid=study_uid,
                 accession_number=accession_number,
                 modality=modality,
@@ -452,6 +458,47 @@ class LocalImagingImporter:
         pending.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         pending.replace(import_root / "manifest.json")
 
+    @staticmethod
+    def _dicom_entries(manifest: dict, registered: set[str]) -> Iterator[dict]:
+        for entry in manifest["files"]:
+            if (
+                entry.get("format") == "dicom" and entry.get("studyInstanceUID") in registered
+                and entry.get("seriesInstanceUID") and entry.get("sopInstanceUID")
+            ):
+                yield entry
+
+    def _batch_viewer_studies(self, path: Path, stamp: tuple[int, ...], directory_changed: int) -> frozenset[str]:
+        # A separate, compact index avoids retaining manifests for the entire worklist.
+        manifest, studies = self._load_manifest(path, *stamp)
+        available = set()
+        for entry in self._dicom_entries(manifest, studies):
+            uid = entry["studyInstanceUID"]
+            if uid not in available and self._stored_file_path(entry):
+                available.add(uid)
+        return frozenset(available)
+
+    def viewer_studies(self, study_uid: str | None = None) -> set[str]:
+        if not self._settings.local_imaging_enabled:
+            return set()
+        available, seen = set(), set()
+        for path, stamp, registered in self._registered_batches(study_uid):
+            try:
+                # A file removal or symlink replacement changes the batch directory.
+                candidates = registered & self._viewer_index(path, stamp, path.parent.stat().st_ctime_ns)
+            except (OSError, ValueError, RuntimeError):
+                continue
+            for uid in candidates - available:
+                # A missing replacement can shadow an older copy of the same SOP.
+                if uid not in seen or any(
+                    self._stored_file_path_from_raw(item.stored_path)
+                    for item in self.list_dicom_instances(study_instance_uid=uid)
+                ):
+                    available.add(uid)
+            seen.update(registered)
+            if study_uid and study_uid in available:
+                break
+        return available
+
     def list_dicom_instances(
         self,
         *,
@@ -461,19 +508,13 @@ class LocalImagingImporter:
     ) -> list[LocalDicomInstance]:
         instances = {}
         for manifest, registered in self._iter_manifests(study_instance_uid):
-            for entry in manifest["files"]:
-                if entry.get("format") != "dicom":
-                    continue
-                study = entry.get("studyInstanceUID")
-                series = entry.get("seriesInstanceUID")
-                sop = entry.get("sopInstanceUID")
-                if study not in registered or not series or not sop:
-                    continue
+            for entry in self._dicom_entries(manifest, registered):
+                series, sop = entry["seriesInstanceUID"], entry["sopInstanceUID"]
                 if series_instance_uid is not None and series_instance_uid != series:
                     continue
                 if sop_instance_uid is not None and sop_instance_uid != sop:
                     continue
-                key = (study, series, sop)
+                key = (entry["studyInstanceUID"], series, sop)
                 if key not in instances:
                     instances[key] = LocalDicomInstance(*key, entry["storedPath"])
                 if study_instance_uid and series_instance_uid and sop_instance_uid:
@@ -716,7 +757,7 @@ class LocalImagingImporter:
 
         return dicomdir_study_uids
 
-    def _iter_manifests(self, study_uid: str | None = None):
+    def _registered_batches(self, study_uid: str | None):
         root = Path(self._settings.local_imaging_storage_dir).resolve()
         batches = defaultdict(set)
         for uid, archive in self._archive_refs(study_uid):
@@ -730,22 +771,22 @@ class LocalImagingImporter:
                 if path.resolve(strict=True) != path:
                     continue
                 stat = path.stat()
-                manifest = self._load_manifest(path, stat.st_ino, stat.st_ctime_ns, stat.st_size)
+            except (OSError, RuntimeError):
+                continue
+            yield path, (stat.st_ino, stat.st_ctime_ns, stat.st_size), uids
+
+    def _iter_manifests(self, study_uid: str | None = None):
+        for path, stamp, registered in self._registered_batches(study_uid):
+            try:
+                manifest, studies = self._load_manifest(path, *stamp)
             except (OSError, ValueError, RuntimeError):
                 continue
-            if manifest.get("importId") != batch:
-                continue
-            registered = {
-                uid for study in manifest["studies"]
-                if isinstance(uid := study.get("studyInstanceUID"), str) and uid in uids
-                and study.get("archiveRef") == f"local://{batch}/studies/{uid}"
-            }
-            if registered:
-                yield manifest, registered
+            if matched := registered & studies:
+                yield manifest, matched
 
     @staticmethod
     @lru_cache(maxsize=8)
-    def _load_manifest(path: Path, inode: int, changed: int, size: int) -> dict:
+    def _load_manifest(path: Path, inode: int, changed: int, size: int) -> tuple[dict, set[str]]:
         # Keep repeated frame reads cheap. Replacement or editing invalidates the cache key.
         manifest = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(manifest, dict) or any(
@@ -766,7 +807,15 @@ class LocalImagingImporter:
                 parent = Path(stored).parent
                 if parent != path.parent and parent.resolve() != path.parent:
                     raise ValueError("Invalid local file location.")
-        return manifest
+        batch = path.parent.name
+        if manifest.get("importId") != batch:
+            raise ValueError("Invalid local batch identity.")
+        studies = {
+            uid for study in manifest["studies"]
+            if isinstance(uid := study.get("studyInstanceUID"), str)
+            and study.get("archiveRef") == f"local://{batch}/studies/{uid}"
+        }
+        return manifest, studies
 
     @staticmethod
     def _find_manifest_study(manifest: dict, study_instance_uid: str) -> dict | None:

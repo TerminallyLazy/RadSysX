@@ -748,9 +748,7 @@
 
   async function openImportedStudy(response) {
     const importedStudies = response.importedStudies ?? [];
-    const dicomStudy = importedStudies.find((study) =>
-      Array.isArray(study.formats) && study.formats.includes("dicom")
-    );
+    const dicomStudy = importedStudies.find((study) => study.viewerSupported);
     if (dicomStudy) {
       const status = loader.querySelector("[data-testid='radsysx-local-import-status']");
       if (status) {

@@ -420,6 +420,7 @@ class ClinicalRepository:
     @staticmethod
     def _to_worklist_row(model: StudyModel) -> WorklistRow:
         return WorklistRow(
+            viewer_supported=model.source_of_truth != "local-import",
             study_instance_uid=model.study_instance_uid,
             accession_number=model.accession_number,
             patient_ref=model.patient_ref,

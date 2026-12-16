@@ -89,6 +89,7 @@ export type ViewerFeatureFlags = {
 };
 
 export type LocalImagingImportedStudy = {
+  viewerSupported: boolean;
   studyInstanceUID: string;
   accessionNumber: string;
   modality: string;
@@ -259,6 +260,7 @@ export type ImagingLaunchResolveResponse = {
 };
 
 export type WorklistRow = {
+  viewerSupported: boolean;
   studyInstanceUID: string;
   accessionNumber: string;
   patientRef: string;

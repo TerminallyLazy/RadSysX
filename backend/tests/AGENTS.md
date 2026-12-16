@@ -14,6 +14,7 @@
 - Report tests verify stale edit rejection, concurrent transaction rollback, immutable final history, and preservation of linked AI and derived records when text changes.
 - `test_clinical_stow.py` sends synthetic PS3.10 headers through the real STOW adapter with an HTTP fixture. Cover mismatches, out-of-order and partial confirmations, unconfigured storage, safe failures, closed streams and workspace/audit identity.
 - `test_fhir_mcp.py` runs the research MCP client, stdio transport, toolkit and configured-server command with a synthetic loopback service. Verify privacy on failures, capability caching, response bounds, resource identity and repeated query keys.
+- Exercise `viewerSupported` across local import, worklist, workspace and launch, including missing files, replacement manifests, incomplete DICOM and index-only imports. Verify that Live study aliases do not change targets when the worklist reorders.
 - Clinical tests should exercise backend-authoritative contracts rather than browser-local state.
 - Tests must not depend on committed local databases, live PHI, or machine-local dependency paths.
 - Use fixtures and synthetic/de-identified data. `conftest.py` must select a unique temporary database and imaging root and isolate operator settings before collection. Several modules import the application at module scope, so a per-test fixture is too late. Never unlink a shared test database.
