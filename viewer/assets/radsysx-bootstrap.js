@@ -439,8 +439,7 @@
       });
 
       if (!response.ok) {
-        const detail = (await response.text()) || `Request failed with ${response.status}`;
-        throw new Error(detail);
+        throw new Error(`Viewer request failed (HTTP ${response.status}). Reopen the study from the worklist.`);
       }
 
       return response.json();

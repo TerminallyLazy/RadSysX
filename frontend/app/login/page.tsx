@@ -1,27 +1,29 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { FormEvent, Suspense, useMemo, useState } from "react";
+import type { FormEvent } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
 import { Loader2, ShieldCheck } from "lucide-react";
 
+import { getLoginReturnPath } from "@/lib/env";
 import { clinicalApi } from "@/lib/clinical/client";
 
 const PERSONAS = [
   {
     username: "demo-radiologist",
     label: "Demo Radiologist",
-    note: "Primary local reading persona for clinical workflow validation.",
+    note: "Open and import studies, draft reports and run AI jobs.",
   },
   {
     username: "attending-radiologist",
     label: "Attending Radiologist",
-    note: "Higher-trust persona for signoff-oriented workflow checks.",
+    note: "Use a separate radiologist account to review and sign reports.",
   },
   {
     username: "qa-reviewer",
     label: "QA Reviewer",
-    note: "Read/audit-focused persona for governance and trace validation.",
+    note: "Review studies, reports and audit history with read-only access.",
   },
 ];
 
@@ -32,11 +34,6 @@ function LoginContent() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const nextPath = useMemo(() => {
-    const next = searchParams.get("next");
-    return next && next.startsWith("/") ? next : "/worklist";
-  }, [searchParams]);
-
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSubmitting(true);
@@ -44,7 +41,7 @@ function LoginContent() {
 
     try {
       await clinicalApi.localLogin({ username: selectedUser });
-      router.replace(nextPath);
+      router.replace(getLoginReturnPath(searchParams.get("next"), window.location.origin));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to start clinical session.");
     } finally {
@@ -62,17 +59,16 @@ function LoginContent() {
                 <ShieldCheck className="h-4 w-4" />
                 RadSysX Clinical Access
               </div>
-              <h1 className="mt-3 text-3xl font-semibold text-white">Local RadSysX clinical login</h1>
+              <h1 className="mt-3 text-3xl font-semibold text-white">Choose a local account</h1>
               <p className="mt-3 max-w-2xl text-sm text-slate-300">
-                This phase uses backend-issued signed cookies over seeded personas so the worklist,
-                launch, reporting, AI, and audit flows all derive actor context server-side.
+                These demo accounts are for local testing with synthetic or deidentified studies.
               </p>
             </div>
             <Link
               href="/"
               className="rounded-full border border-slate-700 bg-slate-900/60 px-4 py-2 text-sm text-slate-200 transition hover:border-cyan-400/50 hover:text-white"
             >
-              Research workstation
+              RadSysX home
             </Link>
           </div>
 
@@ -106,7 +102,7 @@ function LoginContent() {
             })}
 
             {error && (
-              <div className="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+              <div role="alert" className="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
                 {error}
               </div>
             )}

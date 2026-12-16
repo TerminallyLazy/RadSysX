@@ -201,7 +201,7 @@
           credentials: "include",
         });
         if (!response.ok) {
-          throw new Error((await response.text()) || "STOW request failed.");
+          throw new Error(`STOW request failed (HTTP ${response.status}).`);
         }
         this.state.message = `${storageClass} persisted through backend STOW.`;
         await this.refreshWorkspace();
@@ -604,8 +604,7 @@
     });
 
     if (!response.ok) {
-      const payload = await response.text();
-      throw new Error(payload || `Request failed: ${response.status}`);
+      throw new Error(`Workspace request failed (HTTP ${response.status}).`);
     }
 
     return response.json();

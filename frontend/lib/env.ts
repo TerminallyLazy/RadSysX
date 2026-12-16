@@ -1,6 +1,7 @@
 export {
   getAppMode,
   getBackendBaseUrl,
+  getLoginReturnPath,
   getPublicAppMode,
   getViewerBaseUrl,
   isExperimentalImagingEnabled,

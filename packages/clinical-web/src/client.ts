@@ -1,4 +1,4 @@
-import { getBackendBaseUrl } from "./env";
+import { getBackendBaseUrl } from "@radsysx/clinical-web/env";
 import type {
   EvidencePrepareRequest, EvidenceStartRequest, EvidenceRetryRequest, EvidenceReviewDetail, EvidenceReviewList,
   AIJobRecord,
@@ -48,23 +48,31 @@ export function resolveClinicalApiUrl(path: string, options?: ClinicalApiOptions
   return `${options?.baseUrl ?? getBackendBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
+function clinicalError(status: number): string {
+  switch (status) {
+    case 401: return "Your session has ended. Sign in again.";
+    case 403: return "This action is unavailable for your current session.";
+    case 404: return "The requested resource is unavailable. Refresh and try again.";
+    case 409: return "This request conflicts with an existing study or record.";
+    case 413: return "This selection exceeds the import limit. Try a smaller batch.";
+    default: return `Clinical request failed (HTTP ${status}).`;
+  }
+}
+
 async function requestJson<T>(
   path: string,
   init?: RequestInit,
   options?: ClinicalApiOptions,
 ): Promise<T> {
   const response = await fetch(resolveClinicalApiUrl(path, options), {
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
     ...init,
+    credentials: "include",
+    cache: "no-store",
+    headers: init?.body ? { "Content-Type": "application/json" } : undefined,
   });
 
   if (!response.ok) {
-    const payload = await response.text();
-    throw new Error(payload || `Request failed: ${response.status}`);
+    throw new Error(clinicalError(response.status));
   }
 
   return response.json() as Promise<T>;
@@ -98,8 +106,7 @@ async function requestMultipart<T>(
   });
 
   if (!response.ok) {
-    const payload = await response.text();
-    throw new Error(payload || `Request failed: ${response.status}`);
+    throw new Error(clinicalError(response.status));
   }
 
   return response.json() as Promise<T>;
@@ -122,8 +129,8 @@ async function requestAICredentials(
 
 export function createClinicalApi(options?: ClinicalApiOptions) {
   return {
-    getSession(): Promise<SessionResponse> {
-      return requestJson("/api/auth/session", undefined, options);
+    getSession(signal?: AbortSignal): Promise<SessionResponse> {
+      return requestJson("/api/auth/session", { signal }, options);
     },
 
     localLogin(payload: LocalLoginRequest): Promise<LocalLoginResponse> {
@@ -137,12 +144,12 @@ export function createClinicalApi(options?: ClinicalApiOptions) {
       return requestJson("/api/auth/logout", { method: "POST" }, options);
     },
 
-    getPlatformConfig(): Promise<ClinicalPlatformConfig> {
-      return requestJson("/api/platform/config", undefined, options);
+    getPlatformConfig(signal?: AbortSignal): Promise<ClinicalPlatformConfig> {
+      return requestJson("/api/platform/config", { signal }, options);
     },
 
-    getWorklist(): Promise<WorklistResponse> {
-      return requestJson("/api/worklist", undefined, options);
+    getWorklist(signal?: AbortSignal): Promise<WorklistResponse> {
+      return requestJson("/api/worklist", { signal }, options);
     },
 
     importLocalImaging(files: File[]): Promise<LocalImagingImportResponse> {
@@ -157,24 +164,24 @@ export function createClinicalApi(options?: ClinicalApiOptions) {
       return requestMultipart("/api/local-imaging/import", form, options);
     },
 
-    getLocalImagingStudyAssets(studyInstanceUID: string): Promise<LocalImagingStudyAssetsResponse> {
+    getLocalImagingStudyAssets(studyInstanceUID: string, signal?: AbortSignal): Promise<LocalImagingStudyAssetsResponse> {
       return requestJson(
         `/api/local-imaging/studies/${encodeURIComponent(studyInstanceUID)}/assets`,
-        undefined,
+        { signal },
         options,
       );
     },
 
-    getLocalImagingStudyAnalysis(studyInstanceUID: string): Promise<LocalImagingStudyAnalysisResponse> {
+    getLocalImagingStudyAnalysis(studyInstanceUID: string, signal?: AbortSignal): Promise<LocalImagingStudyAnalysisResponse> {
       return requestJson(
         `/api/local-imaging/studies/${encodeURIComponent(studyInstanceUID)}/analysis`,
-        undefined,
+        { signal },
         options,
       );
     },
 
-    getBiomedParseDemoCapabilities(): Promise<BiomedParseDemoCapabilities> {
-      return requestJson("/api/ai/biomedparse-demo/capabilities", undefined, options);
+    getBiomedParseDemoCapabilities(signal?: AbortSignal): Promise<BiomedParseDemoCapabilities> {
+      return requestJson("/api/ai/biomedparse-demo/capabilities", { signal }, options);
     },
 
     runBiomedParseDemo(payload: BiomedParseDemoRunRequest = {}): Promise<BiomedParseDemoRunResponse> {

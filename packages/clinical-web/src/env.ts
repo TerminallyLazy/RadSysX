@@ -72,3 +72,16 @@ export function getViewerBaseUrl(): string {
   const explicit = readPublicViewerUrlEnv() ?? readProcessEnv("NEXT_PUBLIC_VIEWER_BASE_URL");
   return (explicit ?? "/viewer").replace(/\/$/, "");
 }
+
+export function getLoginReturnPath(next: string | null, origin: string): string {
+  if (!next?.startsWith("/") || next.startsWith("//") || next.includes("\\")) return "/worklist";
+  try {
+    const url = new URL(next, origin);
+    if (url.origin === origin && !url.pathname.startsWith("//")) {
+      return url.pathname + url.search + url.hash;
+    }
+  } catch {
+    // Invalid destinations return to the authenticated worklist.
+  }
+  return "/worklist";
+}

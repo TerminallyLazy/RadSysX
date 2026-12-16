@@ -26,7 +26,8 @@
 ## Work Guidance
 
 - Redirect unauthenticated clinical users to `/login` through backend session checks.
-- Keep worklist launch URLs opaque and backend-issued.
+- Keep worklist launch URLs opaque and backend-issued. Login returns must stay on the current origin.
+- Abort worklist and inspection reads on unmount. Switching or closing a study and starting an import cancel the previous inspection and analysis. Authenticated previews are direct browser requests with image optimization disabled. Keep the whole slice visible.
 - Keep client-side state secondary to backend contracts.
 
 ## Verification

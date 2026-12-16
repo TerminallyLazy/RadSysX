@@ -329,8 +329,9 @@ async function importPickedFilesThroughBackend(sender, pathsToImport) {
   });
 
   if (!response.ok) {
-    const payload = await response.text();
-    throw new Error(payload || `Local imaging import failed: ${response.status}`);
+    if (response.status === 413) throw new Error("Import limit exceeded. Try a smaller batch.");
+    if (response.status === 409) throw new Error("A local import cannot replace an archived study.");
+    throw new Error(`Local imaging import failed (HTTP ${response.status}).`);
   }
 
   return response.json();

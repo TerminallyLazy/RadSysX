@@ -29,7 +29,7 @@
 ## Work Guidance
 
 - Keep global `window.__RADSYSX_*` usage deliberate and documented by nearby code.
-- Keep UI resilient to missing launch/session/workspace state.
+- Keep UI resilient to missing launch/session/workspace state. Report failed viewer, workspace and STOW requests using safe messages and status codes, never raw response bodies.
 - Avoid storing PHI or launch context beyond what is required to survive login redirects.
 
 ## Verification

@@ -1,9 +1,10 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { DragEvent } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, FileSearch, FolderOpen, Loader2, ShieldCheck, Stethoscope, Upload, X } from "lucide-react";
 
 import { clinicalApi, resolveClinicalApiUrl } from "@/lib/clinical/client";
@@ -101,57 +102,89 @@ export default function WorklistPage() {
   const [biomedParseDemoRunning, setBiomedParseDemoRunning] = useState(false);
   const [niftiPreviewStates, setNiftiPreviewStates] = useState<Record<string, NiftiPreviewState>>({});
   const [draggingLocalImport, setDraggingLocalImport] = useState(false);
-  const consumedLocalStartInspectRef = useRef(false);
+  const inspection = useRef<AbortController | null>(null);
 
   const directoryInputProps = {
     directory: "",
     webkitdirectory: "",
   } as Record<string, string>;
 
-  const loadClinicalWorkspace = useCallback(async (cancelled?: () => boolean) => {
+  const closeInspection = useCallback(() => {
+    inspection.current?.abort();
+    inspection.current = null;
+    setInspectingStudyUid(null);
+    setAnalyzingStudyUid(null);
+    setLocalStudyAssets(null);
+    setLocalStudyAnalysis(null);
+    setNiftiPreviewStates({});
+  }, []);
+
+  const handleInspectLocalStudy = useCallback(async (row: WorklistRow) => {
+    closeInspection();
+    const controller = new AbortController();
+    inspection.current = controller;
+    const { signal } = controller;
+    setInspectingStudyUid(row.studyInstanceUID);
+    setError(null);
     try {
-      const sessionResponse = await clinicalApi.getSession();
-      if (!sessionResponse.authenticated || !sessionResponse.session) {
+      const assets = await clinicalApi.getLocalImagingStudyAssets(row.studyInstanceUID, signal);
+      if (!signal.aborted) setLocalStudyAssets(assets);
+    } catch (cause) {
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : "Unable to inspect local imaging files.");
+    } finally {
+      if (!signal.aborted) setInspectingStudyUid(null);
+    }
+  }, [closeInspection]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function loadWorklist() {
+      const { authenticated, session } = await clinicalApi.getSession(signal);
+      if (signal.aborted) return;
+      if (!authenticated || !session) {
         router.replace("/login?next=%2Fworklist");
         return;
       }
 
-      const [platformConfig, worklist, biomedParseDemo] = await Promise.all([
-        clinicalApi.getPlatformConfig(),
-        clinicalApi.getWorklist(),
-        clinicalApi.getBiomedParseDemoCapabilities().catch(() => null),
+      const [platform, worklist] = await Promise.all([
+        clinicalApi.getPlatformConfig(signal),
+        clinicalApi.getWorklist(signal),
       ]);
-
-      if (cancelled?.()) {
-        return;
-      }
-
-      setSession(sessionResponse.session);
-      setConfig(platformConfig);
+      if (signal.aborted) return;
+      setSession(session);
+      setConfig(platform);
       setRows(worklist.rows);
-      setBiomedParseDemoCapabilities(biomedParseDemo);
-    } catch (cause) {
-      if (!cancelled?.()) {
-        setError(cause instanceof Error ? cause.message : "Failed to load clinical worklist.");
+      if (session.scopes.includes("ai.run")) {
+        void clinicalApi.getBiomedParseDemoCapabilities(signal).then(capabilities => {
+          if (!signal.aborted) setBiomedParseDemoCapabilities(capabilities);
+        }).catch(() => null);
+      }
+
+      if (!platform.localImagingEnabled) return;
+      try {
+        const uid = window.sessionStorage.getItem(LOCAL_START_INSPECT_KEY);
+        if (!uid) return;
+        const row = worklist.rows.find(candidate => candidate.studyInstanceUID === uid);
+        if (row?.archiveRef.startsWith("local://")) {
+          void handleInspectLocalStudy(row);
+          window.sessionStorage.removeItem(LOCAL_START_INSPECT_KEY);
+        }
+      } catch {
+        // Session storage is optional for the desktop handoff.
       }
     }
-  }, [router]);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    void loadClinicalWorkspace(() => cancelled);
+    void loadWorklist().catch(cause => {
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : "Failed to load clinical worklist.");
+    });
     return () => {
-      cancelled = true;
+      controller.abort();
+      inspection.current?.abort();
     };
-  }, [loadClinicalWorkspace]);
+  }, [router, handleInspectLocalStudy]);
 
-  const headline = useMemo(() => {
-    if (!config) {
-      return "Loading clinical platform posture...";
-    }
-    return `Clinical worklist in ${config.mode} mode`;
-  }, [config]);
+  const headline = config ? `Clinical worklist in ${config.mode} mode` : "Loading worklist…";
 
   const handleOpenViewer = async (row: WorklistRow) => {
     setLaunchingStudyUid(row.studyInstanceUID);
@@ -167,60 +200,18 @@ export default function WorklistPage() {
     }
   };
 
-  const handleInspectLocalStudy = async (row: WorklistRow) => {
-    setInspectingStudyUid(row.studyInstanceUID);
-    setError(null);
-    setLocalStudyAnalysis(null);
-    setNiftiPreviewStates({});
-    try {
-      const assets = await clinicalApi.getLocalImagingStudyAssets(row.studyInstanceUID);
-      setLocalStudyAssets(assets);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to inspect local imaging files.");
-    } finally {
-      setInspectingStudyUid(null);
-    }
-  };
-
-  useEffect(() => {
-    if (consumedLocalStartInspectRef.current || !config?.localImagingEnabled || rows.length === 0) {
-      return;
-    }
-
-    let studyInstanceUID: string | null = null;
-    try {
-      studyInstanceUID = window.sessionStorage.getItem(LOCAL_START_INSPECT_KEY);
-    } catch {
-      studyInstanceUID = null;
-    }
-    if (!studyInstanceUID) {
-      return;
-    }
-
-    const row = rows.find((candidate) => candidate.studyInstanceUID === studyInstanceUID);
-    if (!row || !row.archiveRef.startsWith("local://")) {
-      return;
-    }
-
-    consumedLocalStartInspectRef.current = true;
-    try {
-      window.sessionStorage.removeItem(LOCAL_START_INSPECT_KEY);
-    } catch {
-      // Ignore storage failures; inspection can still proceed.
-    }
-    void handleInspectLocalStudy(row);
-  }, [config?.localImagingEnabled, rows]);
-
   const handleAnalyzeLocalStudy = async (studyInstanceUID: string) => {
+    const signal = inspection.current?.signal;
+    if (!signal || signal.aborted) return;
     setAnalyzingStudyUid(studyInstanceUID);
     setError(null);
     try {
-      const analysis = await clinicalApi.getLocalImagingStudyAnalysis(studyInstanceUID);
-      setLocalStudyAnalysis(analysis);
+      const analysis = await clinicalApi.getLocalImagingStudyAnalysis(studyInstanceUID, signal);
+      if (!signal.aborted) setLocalStudyAnalysis(analysis);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to analyze local imaging files.");
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : "Unable to analyze local imaging files.");
     } finally {
-      setAnalyzingStudyUid(null);
+      if (!signal.aborted) setAnalyzingStudyUid(null);
     }
   };
 
@@ -245,9 +236,7 @@ export default function WorklistPage() {
     setError(null);
     setImportMessage(null);
     setImportWarnings([]);
-    setLocalStudyAssets(null);
-    setLocalStudyAnalysis(null);
-    setNiftiPreviewStates({});
+    closeInspection();
   };
 
   const clearLocalImportInputs = () => {
@@ -410,9 +399,7 @@ export default function WorklistPage() {
               </div>
               <h1 className="mt-3 text-3xl font-semibold text-white">{headline}</h1>
               <p className="mt-3 max-w-3xl text-sm text-slate-300">
-                The worklist is now backed by the FastAPI clinical surface. Study launch is
-                opaque and signed, triage remains shadow-first unless governance enables higher
-                modes, and the legacy upload/analyze flows are treated as research-only.
+                Open a DICOM study in the viewer or inspect local files to preview images and volume slices.
               </p>
             </div>
             <div className="flex items-center gap-3">
@@ -428,7 +415,7 @@ export default function WorklistPage() {
                 href="/"
                 className="rounded-full border border-slate-700 bg-slate-900/60 px-4 py-2 text-sm text-slate-200 transition hover:border-cyan-400/50 hover:text-white"
               >
-                Research workstation
+                RadSysX home
               </Link>
               <button
                 type="button"
@@ -441,7 +428,7 @@ export default function WorklistPage() {
           </div>
 
           {error && (
-            <div className="mt-6 rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+            <div role="alert" className="mt-6 rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
               {error}
             </div>
           )}
@@ -465,7 +452,7 @@ export default function WorklistPage() {
                   DICOM, DICOMDIR, NIFTI (.nii/.nii.gz/.hdr+.img), NRRD, PNG, JPEG, TIFF, ZIP · drop files or folders
                 </div>
                 {importMessage && (
-                  <div data-testid="local-import-message" className="mt-2 text-sm text-cyan-100">
+                  <div data-testid="local-import-message" role="status" className="mt-2 text-sm text-cyan-100">
                     {importMessage}
                   </div>
                 )}
@@ -562,9 +549,12 @@ export default function WorklistPage() {
                   className="mt-4 grid gap-4 lg:grid-cols-[180px_minmax(0,1fr)]"
                 >
                   <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/70">
-                    <img
+                    <Image
+                      unoptimized
+                      width={180}
+                      height={180}
                       src={resolveClinicalApiUrl(biomedParseDemoResult.artifacts.previewPngUrl)}
-                      alt=""
+                      alt="BioMedParse sample segmentation"
                       className="aspect-square h-full w-full object-cover"
                     />
                   </div>
@@ -651,10 +641,7 @@ export default function WorklistPage() {
                   <button
                     type="button"
                     aria-label="Close local study assets"
-                    onClick={() => {
-                      setLocalStudyAssets(null);
-                      setLocalStudyAnalysis(null);
-                    }}
+                    onClick={closeInspection}
                     className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 bg-slate-900/70 text-slate-300 transition hover:border-cyan-400/50 hover:text-white"
                   >
                     <X className="h-4 w-4" />
@@ -700,11 +687,14 @@ export default function WorklistPage() {
                     >
                       <div className="flex h-20 w-24 items-center justify-center overflow-hidden rounded-lg border border-slate-800 bg-slate-900/80">
                         {asset.previewSupported && previewPath ? (
-                          <img
+                          <Image
+                            unoptimized
+                            width={96}
+                            height={80}
                             data-testid="local-asset-preview"
                             src={resolveClinicalApiUrl(previewPath)}
-                            alt=""
-                            className="h-full w-full object-cover"
+                            alt={showNiftiControls ? `${previewState.axis} slice ${previewState.slice + 1}` : "Local image preview"}
+                            className="h-full w-full object-contain"
                             loading="lazy"
                           />
                         ) : (
@@ -725,6 +715,7 @@ export default function WorklistPage() {
                                 <button
                                   key={`${asset.assetId}-${axis}`}
                                   type="button"
+                                  aria-pressed={previewState.axis === axis}
                                   onClick={() => updateNiftiPreviewState(asset, { axis })}
                                   className={`rounded-full border px-3 py-1 text-xs uppercase tracking-[0.12em] transition ${
                                     previewState.axis === axis
@@ -883,7 +874,7 @@ export default function WorklistPage() {
                       data-testid="open-viewer"
                       onClick={() => void handleOpenViewer(row)}
                       className="rounded-full bg-cyan-300 px-5 py-3 text-sm font-medium text-slate-950 transition hover:bg-cyan-200 disabled:cursor-wait disabled:opacity-70"
-                      disabled={launchingStudyUid === row.studyInstanceUID}
+                      disabled={launchingStudyUid !== null}
                     >
                       {launchingStudyUid === row.studyInstanceUID ? (
                         <span className="inline-flex items-center gap-2">

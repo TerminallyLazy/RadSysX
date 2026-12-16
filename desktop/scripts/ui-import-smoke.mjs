@@ -2209,7 +2209,36 @@ function uiSmokeInRenderer(fixtures, smokeMode) {
     );
     await clickAnalyzeAndWaitFor(["Intensity range", "0 to 3"]);
 
-    const niftiPanel = await clickInspect("Local NIFTI import");
+    if (smokeMode === "drag-drop") {
+      // Hold a real analysis response until the user has switched to a different study.
+      const originalFetch = window.fetch;
+      let release, analysisSignal;
+      try {
+        window.fetch = async (input, init) => {
+          const response = await originalFetch(input, init);
+          if (!String(input).endsWith("/analysis")) return response;
+          const data = await response.json();
+          analysisSignal = init?.signal;
+          await new Promise(resolve => { release = resolve; });
+          return Response.json(data);
+        };
+        dicomPanel.querySelector('[data-testid="analyze-local-study"]').click();
+        await waitFor(() => release, "held analysis response");
+        await clickInspect("Local NIFTI import");
+        if (!analysisSignal?.aborted) throw new Error("Old study analysis was not cancelled.");
+      } finally {
+        window.fetch = originalFetch;
+        release?.();
+      }
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (document.querySelector('[data-testid="local-analysis-panel"]')) {
+        throw new Error("An earlier study's analysis appeared after switching studies.");
+      }
+    }
+
+    const niftiPanel = smokeMode === "drag-drop"
+      ? document.querySelector('[data-testid="local-assets-panel"]')
+      : await clickInspect("Local NIFTI import");
     await waitFor(
       () => textMatches(niftiPanel.innerText, "NIFTI volume") &&
         textMatches(niftiPanel.innerText, "2 x 3 x 4") &&
