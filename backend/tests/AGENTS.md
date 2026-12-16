@@ -22,6 +22,8 @@
 
 ## Verification
 
+- Run `python3 -m pytest backend/tests/compose_smoke.py -q` explicitly against the local seeded Compose stack only. It creates a clinical session, launches the synthetic cases, verifies QIDO and frame retrieval through nginx and logs out. It writes normal audit events.
+
 - Test BioMedParse form/query compatibility, ZIP ordering and mode isolation without loading model weights. The separate research suite also reads real synthetic raw and compressed NIfTI volumes using NiBabel.
 
 - `python3 -m pytest backend/tests/test_clinical_*.py backend/tests/test_local_imaging.py`

@@ -1,6 +1,16 @@
 #!/bin/sh
 
 set -eu
+umask 077
+
+case "$RADSYSX_ORTHANC_USERNAME" in
+  *:*) echo 'Orthanc username cannot contain a colon.' >&2; exit 1 ;;
+esac
+control_count=$(printf '%s%s' "$RADSYSX_ORTHANC_USERNAME" "$RADSYSX_ORTHANC_PASSWORD" | LC_ALL=C tr -cd '[:cntrl:]' | wc -c)
+if [ "$control_count" -ne 0 ]; then
+  echo 'Orthanc credentials contain an unsupported control character.' >&2
+  exit 1
+fi
 
 # Keep this helper POSIX-sh compatible because the Orthanc image only guarantees /bin/sh.
 # Escape once for JSON string encoding, then again for the sed replacement payload.

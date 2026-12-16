@@ -1,27 +1,20 @@
 # Clinical Stack Deploy DOX
 
-## Purpose
+## Purpose and ownership
 
-- Own nginx and Orthanc configuration for the local one-origin clinical stack.
+- Own `Dockerfile`, `nginx.conf`, `orthanc-auth.sh`, `orthanc.json` and `render-orthanc-config.sh`. The root owns `docker-compose.yml` and the build context allowlist in `.dockerignore`.
+- Use Docker Engine, Buildx and Compose v2. Install from the root npm lock and clinical Python requirements. Build OHIF from the pinned checkout and frozen pnpm lock. Keep bootstrap credentials out of build arguments and images.
 
-## Ownership
+## Local contracts
 
-- Owns `nginx.conf`, `orthanc.json`, and `render-orthanc-config.sh`.
-
-## Local Contracts
-
-- Public clinical origin is `http://localhost:3000`.
-- nginx routes `/api/` to FastAPI, `/viewer/` to the viewer app, `/dicom-web/` to Orthanc, and `/` to the Next.js shell.
-- Orthanc credentials must come from environment variables and must not be committed as live secrets.
-- DICOMweb paths must stay same-origin for governed viewer flow.
-
-## Work Guidance
-
-- Keep proxy headers compatible with backend audit/source IP expectations.
-- Keep Orthanc config template placeholders in sync with the render script and compose env vars.
+- The public local origin is `http://localhost:3000`. Publish only the loopback gateway. nginx serves static OHIF at `/viewer/`, proxies `/api/` to FastAPI and sends shell routes to standalone Next.js. The viewer fallback must retain the origin, port and query.
+- Permit only authenticated GET/HEAD requests to the QIDO/WADO study, series and instance trees. Ask FastAPI to authorize `study.read` with the signed cookie. Strip browser credentials and inject Orthanc Basic auth only on the private upstream request. Disable gateway access logs and keep response caching off for clinical data. Browser writes must go through the clinical backend.
+- Supply Orthanc credentials and `RADSYSX_CLINICAL_API_SECRET` as runtime environment values. Render the internal auth include and Orthanc configuration on tmpfs with restricted permissions. Do not mount the checkout. Use separate named volumes for the clinical database and Orthanc archive. Back up existing data before an archive upgrade.
+- The one-shot seeder runs against Orthanc before nginx becomes ready. Repeated startup must leave existing studies intact.
 
 ## Verification
 
-- `docker compose up --build`
+- Follow [the local stack instructions](../../README.md#run-the-local-one-origin-stack). Run `docker compose config --quiet`, `docker compose up --build -d --wait` and `python3 -m pytest backend/tests/compose_smoke.py -q` with the clinical Python environment.
+- Verify a real, nonblank viewer render through the gateway separately. Keep the HTTP smoke distinct from viewer rendering and from SR/SEG writeback acceptance.
 
 ## Child DOX Index

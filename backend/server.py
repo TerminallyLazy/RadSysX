@@ -468,6 +468,13 @@ async def clinical_auth_session(http_request: Request) -> SessionResponse:
     return SessionResponse(authenticated=session is not None, session=session)
 
 
+@app.get("/api/auth/dicomweb", status_code=204)
+async def authorize_dicomweb(request: Request) -> Response:
+    """Authorize a read-only archive proxy request without disclosing credentials."""
+    _require_session(request, "study.read")
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/auth/logout")
 async def clinical_auth_logout(response: Response, request: Request) -> SessionResponse:
     """Close owned Live work and clear the current clinical session cookie."""

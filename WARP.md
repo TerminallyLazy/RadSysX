@@ -60,13 +60,16 @@ Users can configure their own Gemini/OpenAI keys through **Settings → API keys
 
 After initial recon on the Linux host, wait for the user's first app test report before widening the code-change scope.
 
-Local compose stack:
+For a fresh local clinical stack, generate independent secrets in the current shell. Retain the same values for later Compose commands.
 
 ```bash
 export RADSYSX_ORTHANC_USERNAME=local-user
-export RADSYSX_ORTHANC_PASSWORD=local-pass
-docker compose up --build
+export RADSYSX_ORTHANC_PASSWORD="$(openssl rand -hex 32)"
+export RADSYSX_CLINICAL_API_SECRET="$(openssl rand -hex 32)"
+docker compose up --build -d --wait
 ```
+
+Use `http://localhost:3000/login`. The compiled OHIF viewer is served by nginx. Run `python3 -m pytest backend/tests/compose_smoke.py -q` from the clinical environment to check synthetic archive reads and login boundaries.
 
 Install and run the legacy research backend in its own Python 3.12 environment.
 

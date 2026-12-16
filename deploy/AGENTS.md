@@ -11,7 +11,7 @@
 ## Local Contracts
 
 - Deployment docs and configs must preserve the clinical/research boundary and never normalize committed live credentials.
-- Linux Docker Engine plus Compose is the reference local container runtime.
+- Linux Docker Engine with Buildx and Compose v2 is the reference local container runtime. Keep build inputs explicit in the root `.dockerignore` and exclude host data, settings, caches and credentials.
 
 ## Work Guidance
 

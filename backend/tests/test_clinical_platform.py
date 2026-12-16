@@ -924,6 +924,23 @@ def test_local_imaging_import_links_multistudy_dicomdir_records(
     assert dicomdir_entry["localStudyInstanceUID"] in {study_uid_a, study_uid_b}
 
 
+def test_archive_proxy_requires_signed_read_permission():
+    browser = TestClient(app)
+    path = "/api/auth/dicomweb"
+    assert browser.get(path).status_code == 401
+    manager = server_module.session_manager
+    claims = manager.issue_for_username("demo-radiologist")
+    claims.scopes.clear()
+    browser.cookies.set(manager.cookie_name, manager.dumps(claims))
+    assert browser.get(path).status_code == 403
+    claims.scopes.append("study.read")
+    browser.cookies.set(manager.cookie_name, manager.dumps(claims))
+    allowed = browser.get(path)
+    assert allowed.status_code == 204 and not allowed.content
+    assert allowed.headers["cache-control"] == "no-store"
+    assert "authorization" not in allowed.headers
+
+
 def test_local_dicomweb_enforces_signed_study_scope_before_access(monkeypatch) -> None:
     browser = TestClient(app)
     series = "/dicom-web/studies/1/series/2"

@@ -92,7 +92,9 @@ These items are already part of the current post-Phase-4-polish baseline:
 - `npm run type-check --workspace viewer`
 - `npm run build --workspace viewer`
 - If Docker Engine + Compose are available on the Linux host:
-  - `RADSYSX_ORTHANC_USERNAME=<user> RADSYSX_ORTHANC_PASSWORD=<pass> docker compose up --build`
+  - Export the Orthanc credentials and independent `RADSYSX_CLINICAL_API_SECRET` described in the README.
+  - `docker compose up --build -d --wait`
+  - `python3 -m pytest backend/tests/compose_smoke.py -q` checks both seeded studies and the authenticated read-only gateway. It leaves clinical audit events in the stack.
 
 ## Guardrails
 

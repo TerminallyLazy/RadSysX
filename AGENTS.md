@@ -128,6 +128,7 @@ Last updated: 2026-12-16
   - `desktop/scripts/doctor.mjs`
 - Local clinical stack:
   - `docker-compose.yml`
+  - `deploy/clinical-stack/Dockerfile`
   - `deploy/clinical-stack/nginx.conf`
   - `deploy/clinical-stack/orthanc.json`
 
@@ -262,8 +263,9 @@ Last updated: 2026-12-16
   - Full Orthanc-backed DICOMweb retrieval and durable STOW validation still require the compose stack or an explicitly configured local DICOMweb target.
 - Before starting compose:
   - `export RADSYSX_ORTHANC_USERNAME=local-user`
-  - `export RADSYSX_ORTHANC_PASSWORD=local-pass`
-- Start stack: `docker compose up --build`
+  - Set `RADSYSX_ORTHANC_PASSWORD` and `RADSYSX_CLINICAL_API_SECRET` to independent private values. For a fresh disposable stack generate each with `openssl rand -hex 32`.
+- Use Docker Engine, Buildx and Compose v2. The root `.dockerignore` limits the build to clinical inputs. nginx serves compiled OHIF and authenticates archive reads against FastAPI. The Next.js shell and clinical backend run from separate production images. The stack uses named volumes and never mounts the developer checkout or its databases.
+- Start the stack with `docker compose up --build -d --wait`, then run `python3 -m pytest backend/tests/compose_smoke.py -q` against its synthetic studies.
 - This stack validates the governed clinical surface only; it is not the full research plus clinical runtime.
 - Clinical public origin: `http://localhost:3000`
 - Do not validate the governed viewer flow by opening the raw viewer dev server on port `3001`; use the nginx-served `http://localhost:3000` origin instead.

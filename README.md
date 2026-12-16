@@ -493,16 +493,26 @@ npm run build --workspace viewer
 
 ### Run the local one-origin stack
 
-Set explicit Orthanc credentials first:
+Use Docker Engine with Buildx and Compose v2 on Linux. Use a fresh project name for a disposable validation stack. If you have an existing Orthanc volume, back up its storage and SQLite index together before upgrading. Keep existing private credentials when reusing the stack. For a new local stack, generate secrets once per shell session.
 
 ```bash
 export RADSYSX_ORTHANC_USERNAME=local-user
-export RADSYSX_ORTHANC_PASSWORD=local-pass
-docker compose up --build
+export RADSYSX_ORTHANC_PASSWORD="$(openssl rand -hex 32)"
+export RADSYSX_CLINICAL_API_SECRET="$(openssl rand -hex 32)"
+docker compose up --build -d --wait
 ```
 
-This compose stack validates the governed clinical surface only. It does not install or exercise the full research/agent backend dependency set.
-Use `http://localhost:3000` through nginx for governed validation. The raw viewer dev server on port `3001` is only an internal asset server and is not a supported clinical entry point. The governed viewer launch should resolve under `/viewer/` so OHIF static assets stay mounted beneath the viewer base path.
+Open `http://localhost:3000/login` and choose a seeded local profile. The gateway binds only to IPv4 loopback. Keep the exported settings for subsequent Compose commands. Replacing the signing secret invalidates existing sessions and launch tokens.
+
+The clinical stack builds a production Next.js shell, FastAPI clinical runtime and static OHIF distribution. The first build fetches pinned OHIF sources and dependencies. Docker volumes `clinical-storage` and `orthanc-storage` persist separately. The stack no longer mounts the host checkout or uses its SQLite file. Existing host data stays in place. Local seeded identities and HTTP cookies are for development only.
+
+nginx serves `/viewer/` and forwards `/api/` to FastAPI. It checks signed `study.read` authorization before DICOMweb reads and supplies Orthanc credentials internally. Browsers cannot issue STOW directly. Send derived objects through `POST /api/derived-results/stow`. The raw viewer dev server on port 3001 is for development only.
+
+Run the following check from the clinical Python environment against the seeded stack. It creates a session and audit events, reads both synthetic studies and verifies logout. Stop with `docker compose down` to retain the data volumes.
+
+```bash
+./.venv/bin/python -m pytest backend/tests/compose_smoke.py -q
+```
 
 ### Recommended whole-runtime validation order
 
