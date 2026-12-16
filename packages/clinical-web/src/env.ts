@@ -4,14 +4,11 @@ export type { AppMode } from "./contracts";
 const DEFAULT_BACKEND_URL = "http://localhost:8000";
 
 function normalizeMode(value: string | undefined): AppMode {
-  switch ((value ?? "").trim().toLowerCase()) {
-    case "pilot":
-      return "pilot";
-    case "clinical":
-      return "clinical";
-    default:
-      return "research";
+  const mode = (value ?? "research").trim().toLowerCase();
+  if (mode === "research" || mode === "pilot" || mode === "clinical") {
+    return mode;
   }
+  throw new Error("RADSYSX_APP_MODE must be research, pilot, or clinical.");
 }
 
 function readProcessEnv(name: string): string | undefined {
@@ -56,9 +53,7 @@ export function isResearchMode(): boolean {
   return getAppMode() === "research";
 }
 
-export function isExperimentalImagingEnabled(): boolean {
-  return getAppMode() === "research";
-}
+export const isExperimentalImagingEnabled = isResearchMode;
 
 export function getBackendBaseUrl(): string {
   const explicit = readPublicBackendUrlEnv() ?? readProcessEnv("NEXT_PUBLIC_BACKEND_URL");

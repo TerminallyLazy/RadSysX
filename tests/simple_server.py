@@ -9,7 +9,6 @@ import pathlib
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, HTMLResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import uvicorn
 import asyncio
@@ -41,9 +40,6 @@ app = FastAPI(title="RadSysX Chat Demo")
 
 # Define the path to frontend files
 frontend_dir = pathlib.Path(__file__).resolve().parent.parent / "frontend"
-
-# Mount static files serving
-app.mount("/static", StaticFiles(directory=str(frontend_dir)), name="frontend")
 
 # Enable CORS
 app.add_middleware(

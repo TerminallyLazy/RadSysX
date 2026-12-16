@@ -171,6 +171,8 @@ Research-only imaging/AI experimentation still includes:
 
 ### Research / agent
 
+These legacy endpoints are registered only in `research`. In every mode the standalone FastAPI root returns the service name and mode. The Next.js shell serves browser assets.
+
 - `POST /process`
 - `POST /stream`
 - `GET /stream`

@@ -1,10 +1,9 @@
 #!/usr/bin/env python
 """FastAPI entrypoint for RadSysX."""
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from contextlib import asynccontextmanager
 import asyncio
@@ -12,16 +11,16 @@ import inspect
 import json
 import logging
 import os
-import pathlib
 from typing import List, Dict, Any, Optional
 from uuid import uuid4
 
 if __package__:
-    from .clinical.config import read_app_mode
+    from .clinical.config import ClinicalPlatformSettings
 else:
-    from clinical.config import read_app_mode
+    from clinical.config import ClinicalPlatformSettings
 
-RESEARCH_RUNTIME = read_app_mode().value == "research"
+settings = ClinicalPlatformSettings()
+RESEARCH_RUNTIME = settings.experimental_routes_enabled
 
 RADSYSX_IMPORT_ERROR = None
 
@@ -91,7 +90,6 @@ except Exception:
 
 try:
     from backend.clinical.auth import ClinicalSessionManager
-    from backend.clinical.config import get_settings
     from backend.clinical.contracts import (
         AIJobCreateRequest,
         AISidebarCapabilities,
@@ -132,7 +130,6 @@ try:
     )
 except ModuleNotFoundError:
     from clinical.auth import ClinicalSessionManager
-    from clinical.config import get_settings
     from clinical.contracts import (
         AIJobCreateRequest,
         AISidebarCapabilities,
@@ -172,7 +169,6 @@ except ModuleNotFoundError:
         run_biomedparse_demo,
     )
 
-settings = get_settings()
 session_manager = ClinicalSessionManager(settings)
 
 
@@ -189,6 +185,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="RadSysX API", lifespan=lifespan)
+research_router = APIRouter()
 
 
 class _FallbackFHIRServer:
@@ -238,12 +235,6 @@ async def _execute_fhir_tool_request(tool_name: str, params: dict[str, Any]) -> 
         return await fhir_server.call_tool(tool_name, params)
     raise ValueError(f"Unknown FHIR tool: {tool_name}")
 
-# Define the path to frontend files
-frontend_dir = pathlib.Path(__file__).parent.parent / "frontend"
-
-# Mount static files serving
-app.mount("/static", StaticFiles(directory=str(frontend_dir)), name="frontend")
-
 # ✅ Enable CORS (Allow frontend to call API)
 app.add_middleware(
     CORSMiddleware,
@@ -276,7 +267,7 @@ class MCPServerInstallRequest(BaseModel):
     env: Optional[List[str]] = None
 
 # ✅ Expose the query-processing endpoint
-@app.post("/process")
+@research_router.post("/process")
 async def process(request: QueryRequest):
     """API endpoint to process user queries and return only human-readable content."""
     try:
@@ -288,7 +279,7 @@ async def process(request: QueryRequest):
 
 
 # MCP Status Endpoint
-@app.get("/mcp/status")
+@research_router.get("/mcp/status")
 async def get_mcp_status():
     """Get the current status of MCP integration."""
     try:
@@ -301,7 +292,7 @@ async def get_mcp_status():
 
 
 # MCP Toggle Endpoint
-@app.post("/mcp/toggle")
+@research_router.post("/mcp/toggle")
 async def toggle_mcp(request: dict = {"enabled": True}):
     """Toggle MCP integration on or off."""
     try:
@@ -313,8 +304,8 @@ async def toggle_mcp(request: dict = {"enabled": True}):
 
 
 # New streaming endpoint
-@app.post("/stream")
-@app.get("/stream")  # Add support for GET requests for EventSource
+@research_router.post("/stream")
+@research_router.get("/stream")
 async def stream(request: Request):
     """API endpoint to stream user query responses as they become available."""
     # Handle both GET and POST requests
@@ -950,7 +941,7 @@ async def get_study_audit(study_uid: str, http_request: Request):
 
 
 # FHIR tool endpoint
-@app.post("/fhir/tool")
+@research_router.post("/fhir/tool")
 async def fhir_tool(request: FHIRToolRequest):
     """API endpoint to call FHIR tools via MCP."""
     try:
@@ -964,7 +955,7 @@ async def fhir_tool(request: FHIRToolRequest):
 
 
 # Chat endpoint - provides direct access to LLM
-@app.post("/chat")
+@research_router.post("/chat")
 async def chat(request: ChatRequest):
     """API endpoint for direct chat with LLM."""
     try:
@@ -981,7 +972,7 @@ async def chat(request: ChatRequest):
 
 
 # Chat streaming endpoint
-@app.post("/chat/stream")
+@research_router.post("/chat/stream")
 async def chat_stream(request: ChatRequest):
     """API endpoint to stream chat responses as they become available."""
     
@@ -1010,7 +1001,7 @@ async def chat_stream(request: ChatRequest):
 
 
 # MCP Tool execution endpoint
-@app.post("/execute_tool")
+@research_router.post("/execute_tool")
 async def execute_tool(request: ToolRequest):
     """API endpoint to execute an MCP tool directly."""
     try:
@@ -1043,7 +1034,7 @@ async def execute_tool(request: ToolRequest):
 
 
 # List available tools
-@app.get("/tools")
+@research_router.get("/tools")
 async def list_tools():
     """API endpoint to list all available MCP tools."""
     try:
@@ -1089,7 +1080,7 @@ async def list_tools():
 
 
 # MCP Server installation endpoint
-@app.post("/mcp/install")
+@research_router.post("/mcp/install")
 async def install_mcp_server(request: MCPServerInstallRequest):
     """API endpoint to install additional MCP servers."""
     try:
@@ -1104,17 +1095,14 @@ async def install_mcp_server(request: MCPServerInstallRequest):
         return {"error": "Error installing MCP server. Please try again later."}
 
 
-# Serve the chat UI
+if RESEARCH_RUNTIME:
+    app.include_router(research_router)
+
+
 @app.get("/")
-async def serve_chat_ui():
-    """Serve the chat UI landing page."""
-    index_html_path = frontend_dir / "index.html"
-    try:
-        with open(index_html_path, "r") as f:
-            html_content = f.read()
-            return HTMLResponse(content=html_content)
-    except FileNotFoundError:
-        return HTMLResponse(content="<h1>Frontend not found</h1><p>Make sure the frontend build is in the correct location.</p>")
+async def api_root():
+    return {"service": app.title, "mode": settings.app_mode}
+
 
 if __name__ == "__main__":
     import uvicorn

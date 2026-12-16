@@ -817,7 +817,6 @@ function isBackendRoute(pathname) {
     "/docs",
     "/redoc",
     "/openapi.json",
-    "/static",
   ].some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 

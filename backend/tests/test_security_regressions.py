@@ -35,6 +35,25 @@ def test_invalid_runtime_mode_fails_before_research_imports(monkeypatch,mode):
         exec(compile(ast.Module(body=statements,type_ignores=[]),'server-bootstrap','exec'),{'__package__':'backend'})
 
 
+@pytest.mark.parametrize("mode", ["pilot", "clinical"])
+def test_governed_modes_register_only_governed_routes(monkeypatch, tmp_path, mode):
+    monkeypatch.setenv("RADSYSX_APP_MODE", mode)
+    monkeypatch.setenv("RADSYSX_CLINICAL_API_SECRET", "synthetic-governed-signing-secret")
+    monkeypatch.setenv("RADSYSX_CLINICAL_DATABASE_URL", f"sqlite:///{tmp_path / 'governed.db'}")
+    governed = load_script(f"backend.server_{mode}", "backend/server.py")
+    paths = governed.app.openapi()["paths"]
+    assert "/api/worklist" in paths and "/api/ai/sidebar/sessions" in paths
+    legacy = {"/process", "/stream", "/tools", "/execute_tool", "/chat", "/chat/stream",
+              "/mcp/toggle", "/mcp/status", "/mcp/install", "/fhir/tool"}
+    assert legacy <= server.app.openapi()["paths"].keys()
+    assert legacy.isdisjoint(paths)
+    with TestClient(governed.app) as client:
+        assert client.get("/").json() == {"service": "RadSysX API", "mode": mode}
+        assert client.get("/api/platform/config").json()["mode"] == mode
+        assert client.post("/process", json={"query": "synthetic"}).status_code == 404
+        assert client.get("/static/package.json").status_code == 404
+
+
 def fail(*args, **kwargs):
     raise RuntimeError(SENSITIVE)
 
@@ -174,7 +193,9 @@ def test_anonymizer_verbose_output_omits_patient_values(tmp_path, monkeypatch, c
 def test_legacy_server_failure_response_is_private(monkeypatch, capsys):
     module = load_script("legacy_server", "tests/simple_server.py")
     monkeypatch.setattr(module, "mock_stream_chat", fail_stream)
-    response = TestClient(module.app).post("/chat", json={"message": "synthetic"})
+    client = TestClient(module.app)
+    assert client.get("/static/package.json").status_code == 404
+    response = client.post("/chat", json={"message": "synthetic"})
     assert "error" in response.json()
     assert SENSITIVE not in response.text + capsys.readouterr().out
 

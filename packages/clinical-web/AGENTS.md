@@ -19,6 +19,7 @@
 - `screen_sharing` controls explicit image forwarding; transient `screen_status` reports active sharing and first-frame delivery. These controls describe the selected viewport, not whole-desktop access, and their receipts do not enter durable history.
 - `src/client.ts` may also expose explicitly optional research/demo endpoints, such as the BioMedParse integration demo capability/run calls, when the backend keeps them session-protected and opt-in.
 - `src/env.ts` owns app mode, backend base URL, viewer base URL, and experimental imaging flags shared by browser surfaces; public `NEXT_PUBLIC_*` reads must use direct guarded env keys so Next.js can inline them consistently across server and client hydration.
+- Only an absent mode defaults to research. Normalize valid casing and whitespace, reject other explicit values and prefer server mode for server-side route gates. Run `npm test --workspace @radsysx/clinical-web` on Node.js 24+.
 - Keep exports stable for both `frontend` and `viewer` workspaces.
 
 ## Work Guidance

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import os
-from functools import lru_cache
 from pathlib import Path
-from typing import cast
 
 from .contracts import AppMode, AuthMode, WorkflowMode
 from .db import default_database_url
@@ -197,8 +195,3 @@ class ClinicalPlatformSettings:
                 "through the environment."
             )
         return value
-
-
-@lru_cache(maxsize=1)
-def get_settings() -> ClinicalPlatformSettings:
-    return cast(ClinicalPlatformSettings, ClinicalPlatformSettings())

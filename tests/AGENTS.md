@@ -27,4 +27,4 @@
 
 ## Error privacy
 
-- Legacy HTTP harness errors use fixed messages, never exception text or tracebacks. Keep the static frontend root anchored to the repository rather than a nonexistent `tests/frontend` directory.
+- Legacy HTTP harness errors use fixed messages, never exception text or tracebacks. The optional chat UI reads only its named HTML file under the repository frontend. Never mount the frontend source directory as static files.

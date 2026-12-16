@@ -13,6 +13,7 @@
 
 ## Local Contracts
 
+- `backend/server.py` constructs settings once before optional imports and includes the legacy research router only in research mode. The API root returns the service name and mode. Next.js owns static browser assets.
 - `backend/server.py` is the FastAPI entrypoint and may gracefully degrade optional research imports, but new clinical behavior must route through `backend/clinical/*`.
 - The clinical service layer is authoritative for governed workflow, actor identity, audit, DICOMweb, reports, AI jobs, and derived results.
 - Research modules such as `backend/radsysx.py`, `backend/chat_interface.py`, `backend/biomedparse_api.py`, `backend/biomedparse_api_simple.py`, `backend/biomedparse_demo.py`, and `backend/biomedparse_demo_worker.py` must not become clinical shortcuts.

@@ -74,7 +74,7 @@ Last updated: 2026-12-16
 
 - Mode is controlled by `RADSYSX_APP_MODE`.
 - Valid modes are `research`, `pilot`, and `clinical`. One shared parser normalizes casing/whitespace; invalid explicit values fail startup before optional research imports. An absent value retains the documented research default.
-- Only `research` may expose experimental upload/analyze flows.
+- Only `research` may expose experimental upload/analyze flows and legacy FastAPI chat, streaming, MCP and FHIR tools. Both server and browser helpers reject invalid explicit modes. The API does not serve the frontend source tree.
 - `pilot` and `clinical` must use the clinical FastAPI surface and worklist/viewer flow.
 - Do not send DICOM bytes directly from the browser to third-party AI services in `pilot` or `clinical`.
 - The Electron desktop fast path defaults to `pilot` with local development secrets and seeded local auth; override via env only when intentionally validating another mode.

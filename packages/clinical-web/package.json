@@ -6,6 +6,9 @@
   "main": "./src/index.ts",
   "module": "./src/index.ts",
   "types": "./src/index.ts",
+  "scripts": {
+    "test": "node --test"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./client": "./src/client.ts",

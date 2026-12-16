@@ -24,6 +24,7 @@
 - The local bridge may serve the generated `viewer/dist/` app and proxy backend routes, but durable OHIF behavior still belongs in `viewer/` assets or backend contracts.
 - The desktop runtime must rebuild `viewer/dist/` when viewer runtime assets or the viewer build wrapper are newer than the generated files; do not silently reuse stale ignored OHIF output.
 - Live viewer freshness includes `assets/live/`, `scripts/build-live.mjs`, `tsconfig.live.json`, and both generated Live controller/audio-worklet bundles.
+- The Next.js shell owns static frontend assets. Do not proxy `/static` to the backend or expose workspace source files.
 - The local bridge must proxy Next.js development static assets and WebSocket upgrades reliably enough for the Electron shell to hydrate through the one-origin desktop URL.
 - The bridge may use tolerant HTTP parsing only for trusted loopback upstreams that the desktop runtime starts itself; do not apply parser leniency to arbitrary remote archive targets.
 - Do not add PHI-bearing launch context to desktop URLs.

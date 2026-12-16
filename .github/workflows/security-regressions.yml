@@ -41,6 +41,7 @@ jobs:
       - run: npm ci --legacy-peer-deps --ignore-scripts
       - run: npm audit
       - run: npx prisma generate --schema frontend/schema.prisma
+      - run: npm test --workspace @radsysx/clinical-web
       - run: npm run type-check
       - run: npm run build
       - run: npm run audit:ohif --workspace viewer
