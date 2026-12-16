@@ -247,7 +247,7 @@ Operational guidance:
 
 ### Prerequisites
 
-- Python 3.12 if you need one interpreter for both the clinical and research/backend installs
+- Python 3.12 for desktop AI and legacy research, with a separate virtual environment for each
 - Python 3.13 is acceptable for the clinical bootstrap path only
 - Node.js 24+
 - npm
@@ -256,18 +256,18 @@ Operational guidance:
 ### Install
 
 ```bash
-python3 -m venv .venv
+python3.12 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install --upgrade pip
 python3 -m pip install -r backend/requirements-clinical.txt
 npm install --legacy-peer-deps
 ```
 
-Backend dependencies should be installed into `.venv`, not into ad hoc machine-local paths.
+Use `.venv` for clinical and desktop dependencies. Keep legacy research in `.venv-research` because its agent and transport pins differ.
 Node dependencies should be installed from the repo root so the workspace-managed root `package-lock.json` remains authoritative.
 `backend/requirements-clinical.txt` is the governed clinical bootstrap set. `backend/requirements.txt` remains the broader research/agent dependency set and may carry tighter interpreter constraints than the clinical slice.
 
-The FHIR/SMART data-source slice is pinned in `viewer/vendor/ohif-fhir-viewer/UPSTREAM.md`; normal viewer builds are network-independent and do not fetch moving upstream code.
+The FHIR/SMART data-source slice is pinned in `viewer/vendor/ohif-fhir-viewer/UPSTREAM.md`. The first OHIF build fetches pinned source and dependencies. Later builds can reuse the matching local cache.
 
 ### Run the desktop app fast path
 
@@ -413,13 +413,15 @@ npm run desktop:smoke:viewer-launch
 
 That smoke imports synthetic local DICOM/DICOMDIR data through the hydrated worklist, opens the governed OHIF viewer, verifies the opaque launch resolves under `/viewer/`, confirms the launch token is stripped from the browser URL, checks that viewer-origin local DICOMweb/workspace requests can find the imported study, and asserts that OHIF paints a nonblank canvas for the synthetic DICOM. It proves viewer handoff, local DICOMweb binding, and a basic imported-DICOM render path, not full diagnostic pixel-rendering parity across real-world archives.
 
-### Install the full backend/runtime dependency set
+### Install the legacy research environment
 
-If you want one local Python environment that can exercise both the governed clinical backend and the broader research/agent surface, use Python `3.12` and then install the full backend set:
+Install the optional research agents separately so their dependency versions do not replace the desktop runtime.
 
 ```bash
-. .venv/bin/activate
-python3 -m pip install -r backend/requirements.txt
+python3.12 -m venv .venv-research
+.venv-research/bin/python -m pip install --upgrade pip
+.venv-research/bin/python -m pip install -r backend/requirements.txt
+.venv-research/bin/python -m pip check
 ```
 
 ### Run backend directly
@@ -433,15 +435,13 @@ python3 backend/server.py
 
 ```bash
 export RADSYSX_APP_MODE=research
-export NEXT_PUBLIC_RADSYSX_APP_MODE=research
-. .venv/bin/activate
-python3 backend/server.py
+.venv-research/bin/python backend/server.py
 ```
 
 In a second terminal:
 
 ```bash
-npm run dev --workspace frontend
+NEXT_PUBLIC_RADSYSX_APP_MODE=research npm run dev --workspace frontend
 ```
 
 Use the workspace script from the repo root rather than invoking `next dev` directly inside `frontend/`.
@@ -481,10 +481,10 @@ Use `http://localhost:3000` through nginx for governed validation. The raw viewe
 
 If you need to test both RadSysX surfaces on the same Linux host, use Python `3.12` and run:
 
-1. `python3 -m venv .venv`
+1. `python3.12 -m venv .venv`
 2. `. .venv/bin/activate`
 3. `python3 -m pip install --upgrade pip`
-4. `python3 -m pip install -r backend/requirements.txt`
+4. `python3 -m pip install -r backend/requirements-ai.txt numpy`
 5. `npm install --legacy-peer-deps`
 6. `npm run desktop -- --check-only`
 7. `npm run desktop:doctor`
@@ -500,14 +500,14 @@ If you need to test both RadSysX surfaces on the same Linux host, use Python `3.
 17. `npm run desktop:smoke:picker-large-import`
 18. `npm run desktop:smoke:picker-many-import`
 19. `npm run desktop:smoke:viewer-launch`
-19. `python3 -m compileall backend/clinical backend/server.py backend/radsysx.py`
-20. `python3 -m pytest backend/tests/test_clinical_platform.py`
-21. `npm run type-check --workspace frontend`
-22. `npm run build --workspace frontend`
-23. `npm run type-check --workspace viewer`
-24. `npm run build --workspace viewer`
-25. Start the research surface directly with `RADSYSX_APP_MODE=research python3 backend/server.py` plus `NEXT_PUBLIC_RADSYSX_APP_MODE=research npm run dev --workspace frontend`
-26. Separately validate the governed clinical surface with `docker compose up --build`
+20. `python3 -m compileall backend/clinical backend/server.py backend/radsysx.py`
+21. `python3 -m pytest backend/tests -q`
+22. `npm run type-check --workspace frontend`
+23. `npm run build --workspace frontend`
+24. `npm run type-check --workspace viewer`
+25. `npm run build --workspace viewer`
+26. Follow [Install the legacy research environment](#install-the-legacy-research-environment) and [Run the research shell directly](#run-the-research-shell-directly).
+27. Separately validate the governed clinical surface with `docker compose up --build`
 
 ### First Linux Validation Pass
 

@@ -68,12 +68,12 @@ export RADSYSX_ORTHANC_PASSWORD=local-pass
 docker compose up --build
 ```
 
-Full backend/runtime install on the same host:
+Install and run the legacy research backend in its own Python 3.12 environment.
 
 ```bash
-. .venv/bin/activate
-python3 -m pip install -r backend/requirements.txt
-RADSYSX_APP_MODE=research python3 backend/server.py
+python3.12 -m venv .venv-research
+.venv-research/bin/python -m pip install -r backend/requirements.txt
+RADSYSX_APP_MODE=research .venv-research/bin/python backend/server.py
 ```
 
 ## Guardrails

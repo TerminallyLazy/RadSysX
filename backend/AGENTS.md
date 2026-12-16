@@ -19,7 +19,7 @@
 - The optional research router in `backend/biomedparse_api.py` must support schema and NPZ checks without importing PyTorch or the model checkout. Load inference dependencies on demand, return 503 for missing PyTorch on its health route and keep inference errors private.
 - `backend/biomedparse_demo.py` is a lightweight optional integration demo router/helper. It may expose capabilities and spawn a configured external BioMedParse worker, but it must not import CUDA, Detectron2, or BioMedParse dependencies into the clinical FastAPI process at import time.
 - `backend/biomedparse_demo_worker.py` is the subprocess worker entrypoint for the demo. It assumes a separately prepared BioMedParse checkout, Python environment, and checkpoint path supplied through environment variables.
-- Keep dependency guidance split: `requirements-clinical.txt` is the clinical base; `requirements-ai.txt` layers the modern Gemini/OpenAI transports, NVIDIA research adapter and DeepAgents/LangGraph desktop runtime on it. `requirements.txt` is the incompatible legacy research set and requires its own environment. Never combine the two agent sets.
+- Keep dependency guidance split: `requirements-clinical.txt` is the clinical base; `requirements-ai.txt` layers the modern Gemini/OpenAI transports, NVIDIA research adapter and DeepAgents/LangGraph desktop runtime on it. `requirements.txt` is the incompatible legacy research set and requires its own Python 3.12 environment in `.venv-research`. Never combine the two agent sets.
 
 ## Work Guidance
 

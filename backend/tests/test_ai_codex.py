@@ -123,6 +123,23 @@ async def test_vision_rejects_stale_context_and_unadvertised_modality_without_di
     await service.shutdown()
 
 
+def test_single_view_requires_a_decodable_jpeg(monkeypatch):
+    import base64
+    import sys
+    from backend.clinical.ai_view_image import ViewImage
+    from backend.tests.test_ai_live import CONTEXT
+
+    image = view_image({'viewerContext': CONTEXT, 'contextVersion': 1})
+    raw = base64.b64decode(image['data'])
+    # Preserve the size marker and end marker but remove the scan.
+    truncated = raw[:raw.index(b'\xff\xda')] + b'\xff\xd9'
+    with pytest.raises(ValueError, match='Invalid viewer image'):
+        ViewImage.model_validate({**image, 'data': base64.b64encode(truncated).decode()})
+    monkeypatch.setitem(sys.modules, 'PIL', None)
+    with pytest.raises(ValueError, match='Invalid viewer image'):
+        ViewImage.model_validate(image)
+
+
 def test_vision_http_rejects_bad_images_privately_and_other_providers(live):
     from backend.clinical.ai_view_image import ViewImage
     from pydantic import ValidationError

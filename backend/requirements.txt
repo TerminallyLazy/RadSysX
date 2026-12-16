@@ -3,7 +3,7 @@
 # `backend/requirements-clinical.txt`.
 aiofiles==23.2.1
 aiohappyeyeballs==2.5.0
-aiohttp==3.14.3
+aiohttp==3.14.5
 aioice==0.9.0
 aiortc==1.10.1
 aiosignal==1.4.0
@@ -23,7 +23,7 @@ blinker==1.9.0
 boto3==1.37.4
 botocore==1.37.4
 cachetools==5.5.2
-certifi==2025.1.31
+certifi==2026.11.20
 chardet==5.2.0
 charset-normalizer==3.4.1
 click==8.3.3
@@ -40,7 +40,7 @@ decorator==5.2.1
 deepagents==0.3.0
 deepdiff==8.6.2
 dlinfo==2.0.0
-dnspython==2.7.0
+dnspython==2.9.2
 docstring_parser==0.16
 duckduckgo_search==4.5.0
 emoji==2.14.1
@@ -51,14 +51,14 @@ fastapi==0.141.1
 # incompatible numpy 2.x dependency chain.
 feedparser==6.0.11
 ffmpy==0.5.0
-filelock==3.20.3
+filelock==4.6.1
 filetype==1.2.0
 fireworks-ai==0.11.2
 Flask==3.1.3
 Flask-SocketIO==5.5.1
 flatbuffers==25.2.10
 frozenlist==1.5.0
-fsspec==2025.2.0
+fsspec==2026.9.0
 google-api-core==2.24.1
 google-auth==2.49.0
 google-cloud-aiplatform==1.133.0
@@ -79,7 +79,7 @@ httpx==0.28.1
 httpx-sse==0.4.0
 huggingface-hub==0.29.1
 humanfriendly==10.0
-idna==3.15
+idna==3.18
 ifaddr==0.2.0
 isodate==0.7.2
 itsdangerous==2.2.0
@@ -101,14 +101,12 @@ langchain-core>=1.2.0
 # These older provider/tooling add-ons are not imported by the shipped runtime
 # and routinely constrain the core LangChain stack.
 langchain-openai>=1.1.14
-langsmith==0.8.18
+langsmith==0.16.12
 langdetect==1.0.9
 langgraph>=1.0.0
 langgraph-checkpoint>=4.0.0
 langgraph-prebuilt>=1.0.0
 langgraph-sdk>=0.3.0
-# LangGraph Studio, LangServe, and direct LangSmith pins are optional local
-# tooling and are not required by the shipped RadSysX runtime.
 language-tags==1.2.0
 lazy_loader==0.4
 librosa==0.10.2.post1
@@ -119,7 +117,7 @@ MarkupSafe==2.1.5
 marshmallow==3.26.2
 
 mpmath==1.3.0
-msgpack==1.2.1
+msgpack==1.2.4
 multidict==6.1.0
 mypy-extensions==1.0.0
 numba==0.61.0
@@ -128,20 +126,19 @@ onnxruntime==1.20.1
 openai==2.26.0
 opencv-python==4.11.0.86
 orderly-set==5.4.1
-orjson==3.11.7
 packaging==26.0
 pandas==2.2.3
 pdfminer.six==20251230
 pgvector==0.2.5
 phonemizer-fork==3.3.1
-pillow==12.3.0
+pillow==13.0.0
 
 pooch==1.8.2
 propcache==0.3.0
 proto-plus==1.26.0
 protobuf==5.29.6
 psycopg2-binary==2.9.10
-pyasn1==0.6.4
+pyasn1==0.6.5
 pyasn1_modules==0.4.1
 
 
@@ -154,7 +151,7 @@ pylibsrtp==0.11.0
 pyOpenSSL==26.4.0
 pyparsing==3.2.1
 pydicom==3.0.2
-pypdf==6.16.1
+pypdf==6.21.4
 
 python-dateutil==2.9.0.post0
 python-docx==1.1.2
@@ -182,7 +179,7 @@ scikit-learn==1.6.1
 scipy==1.15.2
 segments==2.3.0
 semantic-version==2.10.0
-setuptools==83.0.0
+setuptools==84.2.1
 sgmllib3k==1.0.0
 shapely==2.0.7
 shellingham==1.5.4
@@ -191,7 +188,7 @@ six==1.17.0
 sniffio==1.3.1
 socksio==1.0.0
 soundfile==0.13.1
-soupsieve==2.9.0
+soupsieve==4.1.5
 soxr==0.5.0.post1
 SQLAlchemy==2.0.38
 sse-starlette==1.8.2
@@ -211,17 +208,17 @@ typing-inspect==0.9.0
 typing_extensions==4.14.0
 tzdata==2025.1
 uritemplate==4.1.1
-urllib3==2.7.0
+urllib3==2.8.1
 uvicorn==0.23.2
 webrtcvad==2.0.10
 websockets==15.0.1
-Werkzeug==3.1.6
+Werkzeug==3.1.9
 wheel==0.46.2
 wikipedia==1.4.0
 wrapt==1.17.2
 wsproto==1.2.0
 xmltodict==0.13.0
-yarl==1.18.3
+yarl==1.25.1
 pytest==9.0.3
 
 # NLTK and Unstructured are not used by the shipped research runtime.

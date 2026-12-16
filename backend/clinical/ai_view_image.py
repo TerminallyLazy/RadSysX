@@ -3,6 +3,7 @@ import base64
 import hashlib
 import struct
 from datetime import datetime
+from io import BytesIO
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .contracts import parse_iso_z, utc_now
@@ -28,6 +29,21 @@ def jpeg_dimensions(data):
     raise ValueError('Invalid viewer image')
 
 
+def validate_jpeg(data: bytes, width: int, height: int) -> None:
+    if jpeg_dimensions(data) != (width, height):
+        raise ValueError('Invalid viewer image')
+    try:
+        # Clinical-only installations never decode assistant attachments.
+        from PIL import Image
+
+        with Image.open(BytesIO(data), formats=('JPEG',)) as decoded:
+            if decoded.size != (width, height):
+                raise ValueError('Invalid viewer image')
+            decoded.load()
+    except Exception:
+        raise ValueError('Invalid viewer image') from None
+
+
 class ViewImage(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     data: str = Field(min_length=4, max_length=700000, repr=False)
@@ -41,8 +57,9 @@ class ViewImage(BaseModel):
     @model_validator(mode='after')
     def validate_image(self):
         data = base64.b64decode(self.data, validate=True)
-        if len(data) > 524288 or jpeg_dimensions(data) != (self.width, self.height):
+        if len(data) > 524288:
             raise ValueError('Invalid viewer image')
+        validate_jpeg(data, self.width, self.height)
         captured = datetime.fromisoformat(self.captured_at.replace('Z', '+00:00'))
         if captured.tzinfo is None: raise ValueError('Invalid capture time')
         return self

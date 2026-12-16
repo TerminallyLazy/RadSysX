@@ -1,6 +1,6 @@
 # Desktop Gemini/OpenAI/NVIDIA research runtime. Install into the repo .venv; do not combine with
 # requirements.txt, which owns the separate legacy research dependency set.
-# Python 3.12 Linux wheel resolution verified 2026-09-22.
+# Python 3.12 Linux wheel resolution verified 2026-12-16.
 -r requirements-clinical.txt
 google-genai==2.24.0
 deepagents==0.7.17
@@ -14,4 +14,4 @@ cryptography==50.0.1
 langchain-nvidia-ai-endpoints==1.4.3
 
 # Fully decode bounded transient study observations before forwarding.
-pillow==12.3.0
+pillow==13.0.0

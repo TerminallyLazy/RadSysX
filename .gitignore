@@ -12,6 +12,7 @@ backend/local-imaging-data/*
 */.venv/*
 .venv/
 .venv-ai/
+.venv-research/
 .env.local
 *.pyc
 *.db

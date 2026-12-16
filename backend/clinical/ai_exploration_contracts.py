@@ -4,12 +4,10 @@ import base64
 import hashlib
 import json
 from datetime import datetime
-from io import BytesIO
-from PIL import Image
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
-from .ai_view_image import jpeg_dimensions
+from .ai_view_image import validate_jpeg
 
 MAX_BATCH_IMAGES = 8
 MAX_BATCH_BYTES = 8 * 1024 * 1024
@@ -129,15 +127,9 @@ class ImageObservation(Record):
     @model_validator(mode='after')
     def validate_image(self):
         raw = base64.b64decode(self.data, validate=True)
-        if jpeg_dimensions(raw) != (self.width,self.height) or hashlib.sha256(raw).hexdigest() != self.sha256:
+        if hashlib.sha256(raw).hexdigest() != self.sha256:
             raise ValueError('Invalid observation image')
-        try:
-            with Image.open(BytesIO(raw)) as decoded:
-                if decoded.format != 'JPEG' or decoded.size != (self.width, self.height):
-                    raise ValueError('Invalid observation image')
-                decoded.load()
-        except Exception:
-            raise ValueError('Invalid observation image') from None
+        validate_jpeg(raw, self.width, self.height)
         stamp = datetime.fromisoformat(self.captured_at.replace('Z','+00:00'))
         if stamp.tzinfo is None: raise ValueError('Capture time requires a timezone')
         if self.kind == 'frame' and (not self.frame_id or not self.manifest_id or self.index is None):
