@@ -221,7 +221,7 @@ Last updated: 2026-12-16
 - Desktop native picker bridge import smoke test: `npm run desktop:smoke:picker-import`
 - Desktop hydrated UI local import smoke test: `npm run desktop:smoke:ui-import`
 - Desktop imported-DICOM viewer launch smoke test: `npm run desktop:smoke:viewer-launch`
-- Clinical backend tests: `. .venv/bin/activate && python3 -m pytest backend/tests/test_clinical_platform.py`
+- Clinical backend tests: `. .venv/bin/activate && python3 -m pytest backend/tests/test_clinical_platform.py backend/tests/test_local_imaging.py`
 - Legacy research runtime: `RADSYSX_APP_MODE=research .venv-research/bin/python backend/server.py` after installing `backend/requirements.txt` into that separate Python 3.12 environment.
 - Frontend dev server: `npm run dev --workspace frontend`
 - Viewer dev server: `npm run dev --workspace viewer`
@@ -306,7 +306,7 @@ Last updated: 2026-12-16
 
 ## Security verification
 
-- CI first tests the clinical bootstrap in isolation. It then installs and audits the layered AI requirements, discovers all tests under `backend/tests` with NumPy and checks pip consistency. Separate jobs type-check and build the frontend and viewer, run viewer and desktop protocol tests, and preserve CodeQL analysis. Do not dismiss alerts or suppress advisories to obtain a passing result. Hosted CI is distinct from locally run checks.
+- CI first tests the clinical bootstrap and bounded volume reads in isolation. It then installs and audits the layered AI requirements, discovers all tests under `backend/tests` with NumPy and checks pip consistency. Separate jobs type-check and build the frontend and viewer, run viewer and desktop protocol tests, and preserve CodeQL analysis. Do not dismiss alerts or suppress advisories to obtain a passing result. Hosted CI is distinct from locally run checks.
 - `npm audit` checks the RadSysX workspace; `npm run audit:ohif --workspace viewer` checks the pinned upstream build.
 
 ## Live assistant workflow

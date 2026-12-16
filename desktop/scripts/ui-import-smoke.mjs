@@ -2232,11 +2232,22 @@ function uiSmokeInRenderer(fixtures, smokeMode) {
       "NIFTI coronal preview control",
     );
     coronalButton.click();
-    await waitFor(
+    const preview = await waitFor(
       () => Array.from(document.querySelectorAll('[data-testid="local-asset-preview"]'))
-        .some((image) => image.src.includes("axis=coronal")),
-      "NIFTI coronal preview image URL",
+        .find((image) => image.src.includes("axis=coronal") && image.complete && image.naturalWidth > 0),
+      "rendered NIFTI coronal preview",
     );
+    await preview.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 32;
+    const context = canvas.getContext("2d");
+    context.drawImage(preview, 0, 0, 32, 32);
+    const pixels = context.getImageData(0, 0, 32, 32).data;
+    const levels = new Set();
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3]) levels.add(pixels[i]);
+    }
+    if (levels.size < 2) throw new Error("The synthetic coronal preview was blank or flat.");
 
     await clickAnalyzeAndWaitFor([
       "Voxel count",

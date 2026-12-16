@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import gzip
 import json
 import math
@@ -7,10 +8,13 @@ import re
 import shutil
 import struct
 import zipfile
+import zlib
 from collections import defaultdict
+from collections.abc import Iterable
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from io import BytesIO
+from io import SEEK_END, BytesIO
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
@@ -42,47 +46,49 @@ PREVIEW_IMAGE_MEDIA_TYPES = {
 }
 TIFF_PREVIEW_FORMATS = {"tif", "tiff"}
 NIFTI_PREVIEW_MAX_DIMENSION = 96
-NIFTI_NUMERIC_DATATYPES: dict[int, tuple[str, int]] = {
-    2: ("B", 1),
-    4: ("h", 2),
-    8: ("i", 4),
-    16: ("f", 4),
-    64: ("d", 8),
-    256: ("b", 1),
-    512: ("H", 2),
-    768: ("I", 4),
+NIFTI_NUMERIC_DATATYPES: dict[int, str] = {
+    2: "B",
+    4: "h",
+    8: "i",
+    16: "f",
+    64: "d",
+    256: "b",
+    512: "H",
+    768: "I",
 }
-NRRD_NUMERIC_TYPES: dict[str, tuple[str, int]] = {
-    "signed char": ("b", 1),
-    "int8": ("b", 1),
-    "int8_t": ("b", 1),
-    "uchar": ("B", 1),
-    "unsigned char": ("B", 1),
-    "uint8": ("B", 1),
-    "uint8_t": ("B", 1),
-    "short": ("h", 2),
-    "short int": ("h", 2),
-    "signed short": ("h", 2),
-    "signed short int": ("h", 2),
-    "int16": ("h", 2),
-    "int16_t": ("h", 2),
-    "ushort": ("H", 2),
-    "unsigned short": ("H", 2),
-    "unsigned short int": ("H", 2),
-    "uint16": ("H", 2),
-    "uint16_t": ("H", 2),
-    "int": ("i", 4),
-    "signed int": ("i", 4),
-    "int32": ("i", 4),
-    "int32_t": ("i", 4),
-    "uint": ("I", 4),
-    "unsigned int": ("I", 4),
-    "uint32": ("I", 4),
-    "uint32_t": ("I", 4),
-    "float": ("f", 4),
-    "double": ("d", 8),
+NRRD_NUMERIC_TYPES: dict[str, str] = {
+    "signed char": "b",
+    "int8": "b",
+    "int8_t": "b",
+    "uchar": "B",
+    "unsigned char": "B",
+    "uint8": "B",
+    "uint8_t": "B",
+    "short": "h",
+    "short int": "h",
+    "signed short": "h",
+    "signed short int": "h",
+    "int16": "h",
+    "int16_t": "h",
+    "ushort": "H",
+    "unsigned short": "H",
+    "unsigned short int": "H",
+    "uint16": "H",
+    "uint16_t": "H",
+    "int": "i",
+    "signed int": "i",
+    "int32": "i",
+    "int32_t": "i",
+    "uint": "I",
+    "unsigned int": "I",
+    "uint32": "I",
+    "uint32_t": "I",
+    "float": "f",
+    "double": "d",
 }
 LOCAL_ANALYSIS_MAX_VALUES = 250_000
+NRRD_HEADER_BYTES = 65_536
+VOLUME_BLOCK_BYTES = 128 * 1024
 
 
 @dataclass(frozen=True)
@@ -987,11 +993,7 @@ class LocalImagingImporter:
         self,
         file_entry: dict,
     ) -> tuple[str, list[LocalImagingStudyFinding], list[str]]:
-        payload = self._read_nifti_file_bytes(file_entry)
-        if payload is None:
-            return "NIFTI asset could not be read.", [], ["NIFTI asset could not be read."]
-
-        header = self._parse_nifti_header(payload[:352])
+        header = self._read_nifti_header(file_entry)
         if header is None:
             return "NIFTI header could not be read.", [], ["NIFTI header could not be read."]
 
@@ -1019,26 +1021,14 @@ class LocalImagingImporter:
                 ["NIFTI datatype is not supported by the local technical analyzer."],
             )
 
-        voxel_offset = float(header.get("voxOffset") or 352.0)
-        if not math.isfinite(voxel_offset) or voxel_offset < 0:
-            voxel_offset = 352.0
-        data_offset = max(int(voxel_offset), 352)
-        if data_offset >= len(payload) or voxel_count <= 0:
+        try:
+            values = self._nifti_values(file_entry, header, decoder)
+        except (OSError, EOFError, ValueError, zlib.error):
             return (
                 "NIFTI header analyzed; voxel data was not available.",
                 metrics,
-                ["NIFTI voxel data is missing."],
+                ["NIFTI voxel data is incomplete or exceeds the local size limit."],
             )
-
-        format_code, bytes_per_voxel = decoder
-        values = self._sample_numeric_values(
-            payload,
-            data_offset=data_offset,
-            total_values=voxel_count,
-            endian=str(header.get("endian") or "<"),
-            format_code=format_code,
-            bytes_per_value=bytes_per_voxel,
-        )
         if not values:
             return (
                 "NIFTI header analyzed; voxel statistics could not be computed.",
@@ -1053,12 +1043,7 @@ class LocalImagingImporter:
         self,
         path: Path,
     ) -> tuple[str, list[LocalImagingStudyFinding], list[str]]:
-        try:
-            payload = path.read_bytes()
-        except OSError:
-            return "NRRD asset could not be read.", [], ["NRRD asset could not be read."]
-
-        parsed = self._parse_nrrd(payload)
+        parsed = self._read_nrrd_header_from_path(path)
         if parsed is None:
             return "NRRD header could not be read.", [], ["NRRD header could not be read."]
 
@@ -1072,14 +1057,7 @@ class LocalImagingImporter:
             return "NRRD header analyzed; detached voxel data was not read.", metrics, warnings
 
         encoding = str(header.get("encoding") or "raw").lower()
-        data_payload = payload[data_offset:]
-        if encoding in {"gzip", "gz"}:
-            try:
-                data_payload = gzip.decompress(data_payload)
-            except (OSError, EOFError, gzip.BadGzipFile):
-                warnings.append("NRRD gzip voxel data could not be decompressed.")
-                return "NRRD header analyzed; gzip voxel data could not be read.", metrics, warnings
-        elif encoding != "raw":
+        if encoding not in {"raw", "gzip", "gz"}:
             warnings.append(f"NRRD encoding {encoding} is not supported by the local technical analyzer.")
             return "NRRD header analyzed; voxel statistics are unavailable for this encoding.", metrics, warnings
 
@@ -1094,16 +1072,17 @@ class LocalImagingImporter:
             warnings.append("NRRD type is not supported by the local technical analyzer.")
             return "NRRD header analyzed; voxel statistics are unavailable for this type.", metrics, warnings
 
-        format_code, bytes_per_value = decoder
-        endian = "<" if str(header.get("endian") or "little").lower() != "big" else ">"
-        values = self._sample_numeric_values(
-            data_payload,
-            data_offset=0,
-            total_values=voxel_count,
-            endian=endian,
-            format_code=format_code,
-            bytes_per_value=bytes_per_value,
-        )
+        endian = ">" if header.get("endian") == "big" else "<"
+        compressed = encoding in {"gzip", "gz"}
+        try:
+            values = self._volume_values(
+                path, struct.Struct(endian + decoder), voxel_count,
+                offset=0 if compressed else data_offset,
+                gzip_start=data_offset if compressed else None,
+            )
+        except (OSError, EOFError, ValueError, zlib.error):
+            warnings.append("NRRD voxel data is incomplete or exceeds the local size limit.")
+            return "NRRD header analyzed; voxel data could not be read.", metrics, warnings
         if not values:
             warnings.append("NRRD voxel data is missing or incomplete.")
             return "NRRD header analyzed; voxel statistics could not be computed.", metrics, warnings
@@ -1472,45 +1451,30 @@ class LocalImagingImporter:
         if path is None:
             return None
 
-        lower_name = str(file_entry.get("relativePath") or path.name).lower()
-        if lower_name.endswith(".hdr"):
-            return self._read_nifti_header_from_path(path)
+        return self._read_nifti_header_from_path(path, compressed=self._compressed_nifti(path, file_entry))
 
+    @staticmethod
+    def _compressed_nifti(path: Path, file_entry: dict) -> bool:
+        return path.suffix.lower() == ".gz" or str(file_entry.get("relativePath") or "").lower().endswith(".gz")
+
+    def _read_nifti_header_from_path(self, path: Path, *, compressed: bool = False) -> dict[str, object] | None:
         try:
-            if lower_name.endswith(".nii.gz") or path.name.lower().endswith(".gz"):
-                with gzip.open(path, "rb") as handle:
-                    header = handle.read(352)
-            else:
-                with path.open("rb") as handle:
-                    header = handle.read(352)
-        except (OSError, EOFError, gzip.BadGzipFile):
+            with (gzip.open(path, "rb") if compressed else path.open("rb")) as source:
+                return self._parse_nifti_header(source.read(352))
+        except (OSError, EOFError, zlib.error):
             return None
 
-        return self._parse_nifti_header(header)
-
-    def _read_nifti_header_from_path(self, path: Path) -> dict[str, object] | None:
+    def _read_nrrd_header_from_path(self, path: Path) -> tuple[dict[str, object], int] | None:
         try:
-            with path.open("rb") as handle:
-                header = handle.read(352)
+            with path.open("rb") as source:
+                return self._parse_nrrd(source.read(NRRD_HEADER_BYTES))
         except OSError:
             return None
-        return self._parse_nifti_header(header)
 
     def _read_nrrd_header(self, file_entry: dict) -> dict[str, object] | None:
         path = self._stored_file_path(file_entry)
-        if path is None:
-            return None
-
-        try:
-            payload = path.read_bytes()
-        except OSError:
-            return None
-
-        parsed = self._parse_nrrd(payload)
-        if parsed is None:
-            return None
-        header, _ = parsed
-        return header
+        parsed = self._read_nrrd_header_from_path(path) if path else None
+        return parsed[0] if parsed else None
 
     def _preview_slices(self, file_entry: dict) -> dict[str, int]:
         header = self._read_nifti_header(file_entry)
@@ -1537,11 +1501,7 @@ class LocalImagingImporter:
         axis: str = "axial",
         slice_index: int | None = None,
     ) -> LocalImagingPreview:
-        payload = self._read_nifti_file_bytes(file_entry)
-        if payload is None:
-            raise HTTPException(status_code=422, detail="NIFTI asset could not be read.")
-
-        header = self._parse_nifti_header(payload[:352])
+        header = self._read_nifti_header(file_entry)
         if header is None:
             raise HTTPException(status_code=422, detail="NIFTI header could not be read.")
 
@@ -1568,26 +1528,23 @@ class LocalImagingImporter:
         if decoder is None:
             raise HTTPException(status_code=415, detail="NIFTI datatype is not previewable.")
 
-        voxel_offset = float(header.get("voxOffset") or 352.0)
-        if not math.isfinite(voxel_offset) or voxel_offset < 0:
-            voxel_offset = 352.0
-        data_offset = max(int(voxel_offset), 352)
-        if data_offset >= len(payload):
-            raise HTTPException(status_code=422, detail="NIFTI voxel data is missing.")
-
-        format_code, bytes_per_voxel = decoder
-        svg = self._nifti_slice_svg(
-            payload=payload,
-            data_offset=data_offset,
-            endian=str(header.get("endian") or "<"),
-            format_code=format_code,
-            bytes_per_voxel=bytes_per_voxel,
-            width=width,
-            height=height,
-            depth=depth,
-            axis=normalized_axis,
-            slice_index=selected_slice,
+        plane_width, plane_height = self._nifti_plane_dimensions(
+            width=width, height=height, depth=depth, axis=normalized_axis,
         )
+        columns = range(0, plane_width, math.ceil(plane_width / NIFTI_PREVIEW_MAX_DIMENSION))
+        rows = range(0, plane_height, math.ceil(plane_height / NIFTI_PREVIEW_MAX_DIMENSION))
+        indices = (
+            self._nifti_voxel_index(
+                x=x, y=y, width=width, height=height, axis=normalized_axis, slice_index=selected_slice,
+            )
+            for y in rows for x in columns
+        )
+        try:
+            values = self._nifti_values(file_entry, header, decoder, indices)
+        except (OSError, EOFError, ValueError, zlib.error) as exc:
+            raise HTTPException(status_code=422, detail="NIFTI voxel data is incomplete or exceeds the local size limit.") from exc
+
+        svg = self._nifti_slice_svg(values, len(columns), len(rows), normalized_axis, selected_slice)
         return LocalImagingPreview(content=svg, media_type="image/svg+xml")
 
     def _tiff_preview(self, file_entry: dict) -> LocalImagingPreview:
@@ -1684,102 +1641,122 @@ class LocalImagingImporter:
         z = slice_index
         return (z * width * height) + (y * width) + x
 
-    def _read_nifti_file_bytes(self, file_entry: dict) -> bytes | None:
-        path = self._stored_file_path(file_entry)
-        if path is None:
-            return None
-
-        lower_name = str(file_entry.get("relativePath") or path.name).lower()
-        try:
-            if lower_name.endswith(".nii.gz") or path.name.lower().endswith(".gz"):
-                with gzip.open(path, "rb") as handle:
-                    return handle.read()
-            payload = path.read_bytes()
-            header = self._parse_nifti_header(payload[:352])
-            if header is not None and header.get("magic") == "ni1":
-                paired_path = self._paired_stored_file_path(file_entry)
-                if paired_path is None:
-                    return payload
-                header_payload = payload[:352].ljust(352, b"\x00")
-                return header_payload + paired_path.read_bytes()
-            return payload
-        except (OSError, EOFError, gzip.BadGzipFile):
-            return None
-
-    def _nifti_slice_svg(
+    def _nifti_values(
         self,
-        *,
-        payload: bytes,
-        data_offset: int,
-        endian: str,
+        file_entry: dict,
+        header: dict,
         format_code: str,
-        bytes_per_voxel: int,
-        width: int,
-        height: int,
-        depth: int,
-        axis: str,
-        slice_index: int,
+        indices: Iterable[int] | None = None,
+    ) -> list[float]:
+        paired = header["magic"] == "ni1"
+        path = self._paired_stored_file_path(file_entry) if paired else self._stored_file_path(file_entry)
+        if path is None:
+            raise FileNotFoundError
+        offset = 0 if paired else header["voxOffset"]
+        if not math.isfinite(offset) or offset < 0:
+            raise ValueError("Invalid NIFTI data offset.")
+        compressed = not paired and self._compressed_nifti(path, file_entry)
+        decoder = struct.Struct(header["endian"] + format_code)
+        if decoder.size * 8 != header["bitsPerVoxel"]:
+            raise ValueError("Inconsistent NIFTI voxel size.")
+        return self._volume_values(
+            path, decoder,
+            self._dimension_product(header["dimensions"]),
+            offset=0 if paired else max(352, int(offset)),
+            gzip_start=0 if compressed else None,
+            indices=indices,
+        )
+
+    def _volume_values(
+        self,
+        path: Path,
+        decoder: struct.Struct,
+        count: int,
+        *,
+        offset: int,
+        gzip_start: int | None,
+        indices: Iterable[int] | None = None,
+    ) -> list[float]:
+        """Sample ordered voxels in bounded blocks, including for gzip streams."""
+        size = decoder.size
+        required = offset + count * size
+        limit = self._settings.local_imaging_max_file_bytes - (gzip_start or 0)
+        if count <= 0 or required > limit:
+            raise ValueError("Invalid or oversized volume.")
+        preview = indices is not None
+        if indices is None:
+            indices = range(0, count, math.ceil(count / LOCAL_ANALYSIS_MAX_VALUES))
+
+        with path.open("rb") as raw:
+            if gzip_start is None:
+                if raw.seek(0, SEEK_END) < required:
+                    raise EOFError
+                source = nullcontext(raw)
+            else:
+                raw.seek(gzip_start)
+                source = gzip.GzipFile(fileobj=raw, mode="rb")
+            with source as stream:
+                values = []
+                block = b""
+                start = end = 0
+                for index in indices:
+                    position = offset + index * size
+                    if position + size > end:
+                        stream.seek(position)
+                        block = stream.read(min(VOLUME_BLOCK_BYTES, limit - position))
+                        if len(block) < size:
+                            raise EOFError
+                        start = position
+                        end = start + len(block)
+                    value = float(decoder.unpack_from(block, position - start)[0])
+                    if math.isfinite(value):
+                        values.append(value)
+                    elif preview:
+                        values.append(0.0)
+
+                if gzip_start is not None:
+                    # Validate the trailer and bound expansion even beyond the last sampled voxel.
+                    while stream.read(min(VOLUME_BLOCK_BYTES, limit + 1 - stream.tell())):
+                        if stream.tell() > limit:
+                            raise ValueError("Oversized compressed volume.")
+                    if stream.tell() < required:
+                        raise EOFError
+                return values
+
+    @staticmethod
+    def _nifti_slice_svg(
+        values: list[float], width: int, height: int, axis: str, slice_index: int,
     ) -> bytes:
-        plane_width, plane_height = self._nifti_plane_dimensions(
-            width=width,
-            height=height,
-            depth=depth,
-            axis=axis,
-        )
-        x_step = max(1, math.ceil(plane_width / NIFTI_PREVIEW_MAX_DIMENSION))
-        y_step = max(1, math.ceil(plane_height / NIFTI_PREVIEW_MAX_DIMENSION))
-        values: list[list[float]] = []
-        flat_values: list[float] = []
-        unpack_format = f"{endian}{format_code}"
-
-        for y in range(0, plane_height, y_step):
-            row: list[float] = []
-            for x in range(0, plane_width, x_step):
-                voxel_index = self._nifti_voxel_index(
-                    x=x,
-                    y=y,
-                    width=width,
-                    height=height,
-                    axis=axis,
-                    slice_index=slice_index,
-                )
-                byte_index = data_offset + (voxel_index * bytes_per_voxel)
-                if byte_index + bytes_per_voxel > len(payload):
-                    raise HTTPException(status_code=422, detail="NIFTI voxel data is incomplete.")
-                try:
-                    value = float(struct.unpack_from(unpack_format, payload, byte_index)[0])
-                except struct.error as exc:
-                    raise HTTPException(status_code=422, detail="NIFTI voxel data is incomplete.") from exc
-                if not math.isfinite(value):
-                    value = 0.0
-                row.append(value)
-                flat_values.append(value)
-            values.append(row)
-
-        if not values or not values[0] or not flat_values:
-            raise HTTPException(status_code=422, detail="NIFTI dimensions are not previewable.")
-
-        minimum = min(flat_values)
-        maximum = max(flat_values)
+        minimum, maximum = min(values), max(values)
         span = maximum - minimum
-        rects: list[str] = []
-        for y, row in enumerate(values):
-            for x, value in enumerate(row):
-                shade = 128 if span <= 0 else round(((value - minimum) / span) * 255)
-                shade = max(0, min(255, int(shade)))
-                fill = f"#{shade:02x}{shade:02x}{shade:02x}"
-                rects.append(f'<rect x="{x}" y="{y}" width="1" height="1" fill="{fill}"/>')
+        if not math.isfinite(span):
+            values = [value / 2 for value in values]
+            minimum, span = minimum / 2, maximum / 2 - minimum / 2
 
-        sample_width = len(values[0])
-        sample_height = len(values)
-        svg = (
-            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {sample_width} {sample_height}" '
-            'shape-rendering="crispEdges" preserveAspectRatio="none">'
-            f'<title>NIFTI {axis} slice {slice_index + 1} preview</title>'
-            '<rect width="100%" height="100%" fill="#000000"/>'
-            f'{"".join(rects)}</svg>'
+        # A single grayscale PNG avoids thousands of SVG elements per slider update.
+        pixels = bytearray()
+        for start in range(0, len(values), width):
+            pixels.append(0)  # PNG scanline filter: None
+            pixels.extend(
+                128 if not span else round((value - minimum) / span * 255)
+                for value in values[start:start + width]
+            )
+
+        def chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+        header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+        png = (
+            b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
         )
-        return svg.encode("utf-8")
+        image = base64.b64encode(png).decode("ascii")
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" preserveAspectRatio="none">'
+            f'<title>NIFTI {axis} slice {slice_index + 1} preview</title>'
+            f'<image width="{width}" height="{height}" image-rendering="pixelated" href="data:image/png;base64,{image}"/>'
+            '</svg>'
+        ).encode("ascii")
 
     def _stored_file_path(self, file_entry: dict) -> Path | None:
         return self._stored_file_path_from_raw(str(file_entry.get("storedPath") or ""))
@@ -1935,7 +1912,9 @@ class LocalImagingImporter:
             return None
 
         dimension_count = dims[0] if 0 < dims[0] <= 7 else 0
-        dimensions = [int(value) for value in dims[1 : dimension_count + 1] if value > 0]
+        dimensions = list(dims[1 : dimension_count + 1])
+        if not dimensions or min(dimensions) <= 0:
+            return None
         return {
             "dimensions": dimensions,
             "datatypeCode": int(datatype_code),
@@ -1953,8 +1932,9 @@ class LocalImagingImporter:
         header = data[:352]
         if lower_name.endswith(".gz"):
             try:
-                header = gzip.decompress(data[:4096])[:352]
-            except Exception:
+                with gzip.GzipFile(fileobj=BytesIO(data), mode="rb") as reader:
+                    header = reader.read(352)
+            except (OSError, EOFError, zlib.error):
                 return False
 
         if len(header) < 348:
@@ -1972,7 +1952,7 @@ class LocalImagingImporter:
         if not payload.startswith(b"NRRD"):
             return None
 
-        match = re.search(br"\r?\n\r?\n", payload[:65_536])
+        match = re.search(br"\r?\n\r?\n", payload[:NRRD_HEADER_BYTES])
         if match is None:
             return None
 
@@ -1995,12 +1975,14 @@ class LocalImagingImporter:
             fields[key.strip().lower()] = value.strip()
 
         sizes = []
+        voxel_count = 1
         for item in fields.get("sizes", "").split():
             try:
                 size = int(item)
             except ValueError:
                 return None
-            if size <= 0:
+            voxel_count *= size
+            if size <= 0 or voxel_count.bit_length() > 63:
                 return None
             sizes.append(size)
 
@@ -2028,7 +2010,7 @@ class LocalImagingImporter:
         }, match.end()
 
     @staticmethod
-    def _nrrd_numeric_decoder(nrrd_type: str) -> tuple[str, int] | None:
+    def _nrrd_numeric_decoder(nrrd_type: str) -> str | None:
         normalized = " ".join(str(nrrd_type or "").strip().lower().split())
         return NRRD_NUMERIC_TYPES.get(normalized)
 

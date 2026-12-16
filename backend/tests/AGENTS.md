@@ -21,8 +21,8 @@
 
 ## Verification
 
-- `python3 -m pytest backend/tests/test_clinical_platform.py`
-- CI tests the clinical platform before installing AI dependencies, then runs `python3 -m pytest backend/tests -q` with the AI requirements and NumPy. Keep collection GPU-independent. `test_heatmap_validation.py` exercises the research router and synthetic NPZ files without model weights.
+- `python3 -m pytest backend/tests/test_clinical_platform.py backend/tests/test_local_imaging.py`
+- CI tests the clinical platform and `test_local_imaging.py` before installing AI dependencies, then runs `python3 -m pytest backend/tests -q` with the AI requirements and NumPy. Keep collection GPU-independent. `test_heatmap_validation.py` exercises the research router and synthetic NPZ files without model weights.
 
 - Run `.venv-research/bin/python -m pytest backend/tests/research_runtime.py -q` separately in the resolved research environment. This check constructs the actual graph with synthetic model output and blocks network access.
 
