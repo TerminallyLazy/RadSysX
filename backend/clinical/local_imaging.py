@@ -122,9 +122,23 @@ class LocalDicomInstance:
     stored_path: str
 
 
+class LocalDicomPayload:
+    """One validated source with ordered byte ranges for multipart delivery."""
+
+    def __init__(self, source: Path | bytes, ranges: list[tuple[int, int]] | None = None):
+        self.source = source
+        size = source.stat().st_size if isinstance(source, Path) else len(source)
+        self.ranges = [(0, size)] if ranges is None else ranges
+        if any(start < 0 or length < 0 or start + length > size for start, length in self.ranges):
+            raise HTTPException(422, "Local DICOM data is incomplete.")
+
+    def open(self) -> BinaryIO:
+        return self.source.open("rb") if isinstance(self.source, Path) else BytesIO(self.source)
+
+
 @dataclass(frozen=True)
 class LocalImagingPreview:
-    content: bytes
+    content: bytes | Path
     media_type: str
 
 
@@ -492,34 +506,31 @@ class LocalImagingImporter:
         return metadata
 
     def read_dicom_instance(
-        self,
-        study_instance_uid: str,
-        series_instance_uid: str,
-        sop_instance_uid: str,
-    ) -> bytes:
+        self, study_instance_uid: str, series_instance_uid: str, sop_instance_uid: str,
+    ) -> LocalDicomPayload:
         path = self._require_instance_path(study_instance_uid, series_instance_uid, sop_instance_uid)
-        return path.read_bytes()
+        return LocalDicomPayload(path)
 
     def read_bulk_data(
-        self,
-        study_instance_uid: str,
-        series_instance_uid: str,
-        sop_instance_uid: str,
-        tag: str,
-    ) -> bytes:
+        self, study_instance_uid: str, series_instance_uid: str, sop_instance_uid: str, tag: str,
+    ) -> LocalDicomPayload:
         if not re.fullmatch(r"[a-fA-F0-9]{8}", tag):
-            raise HTTPException(status_code=400, detail="Bulk data tag is invalid.")
+            raise HTTPException(400, "Bulk data tag is invalid.")
         path = self._require_instance_path(study_instance_uid, series_instance_uid, sop_instance_uid)
         dataset = pydicom.dcmread(path, defer_size=4096)
-        data_element = dataset.get(Tag(tag))
-        if data_element is None:
-            raise HTTPException(status_code=404, detail="Bulk data element was not found.")
-        value = data_element.value
-        if isinstance(value, bytes):
-            return value
-        if isinstance(value, bytearray):
-            return bytes(value)
-        raise HTTPException(status_code=415, detail="Requested element is not binary bulk data.")
+        element = dataset.get_item(Tag(tag), keep_deferred=True)
+        if element is None:
+            raise HTTPException(404, "Bulk data element was not found.")
+        syntax = getattr(dataset.file_meta, "TransferSyntaxUID", None)
+        if syntax is None or not syntax.is_transfer_syntax:
+            raise HTTPException(415, "Unsupported local transfer syntax.")
+        if (not syntax.is_deflated and element.is_raw and element.length != 0xFFFFFFFF
+                and (element.tag == 0x7FE00010 or element.VR in {"OB", "OW", "OD", "OF", "OL", "OV", "UN"})):
+            return LocalDicomPayload(path, [(element.value_tell, element.length)])
+        value = dataset[element.tag].value
+        if isinstance(value, (bytes, bytearray)):
+            return LocalDicomPayload(bytes(value))
+        raise HTTPException(415, "Requested element is not binary bulk data.")
 
     def read_frames(
         self,
@@ -527,7 +538,7 @@ class LocalImagingImporter:
         series_instance_uid: str,
         sop_instance_uid: str,
         frame_numbers: list[int],
-    ) -> list[bytes]:
+    ) -> LocalDicomPayload:
         if not frame_numbers or min(frame_numbers) < 1:
             raise HTTPException(status_code=400, detail="Frame numbers are one-based.")
         path = self._require_instance_path(study_instance_uid, series_instance_uid, sop_instance_uid)
@@ -553,19 +564,10 @@ class LocalImagingImporter:
             if frame_size * count > pixels.length:
                 raise HTTPException(status_code=422, detail="Frame data is incomplete.")
 
-            frames = []
-            for number in frame_numbers:
-                start = (number - 1) * frame_size
-                if syntax.is_deflated:
-                    # Deflated datasets use offsets in the inflated stream, not the file.
-                    frame = dataset.PixelData[start:start + frame_size]
-                else:
-                    source.seek(pixels.value_tell + start)
-                    frame = source.read(frame_size)
-                if len(frame) != frame_size:
-                    raise HTTPException(status_code=422, detail="Frame data is incomplete.")
-                frames.append(frame)
-            return frames
+            # Deflated offsets describe the inflated stream, not the original file.
+            offset = 0 if syntax.is_deflated else pixels.value_tell
+            ranges = [(offset + (number - 1) * frame_size, frame_size) for number in frame_numbers]
+            return LocalDicomPayload(dataset.PixelData if syntax.is_deflated else path, ranges)
 
     def _study_files(self, study_uid: str):
         latest = None
@@ -636,10 +638,7 @@ class LocalImagingImporter:
         if path is None:
             raise HTTPException(status_code=404, detail="Local imaging asset is missing from storage.")
 
-        try:
-            return LocalImagingPreview(content=path.read_bytes(), media_type=media_type)
-        except OSError as exc:
-            raise HTTPException(status_code=404, detail="Local imaging asset is missing from storage.") from exc
+        return LocalImagingPreview(content=path, media_type=media_type)
 
     def study_analysis(self, study_instance_uid: str) -> LocalImagingStudyAnalysisResponse:
         study, files = self._study_files(study_instance_uid)

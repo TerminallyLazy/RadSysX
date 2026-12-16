@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from contextlib import asynccontextmanager
+from pathlib import Path
 import asyncio
 import inspect
 import json
@@ -121,7 +122,7 @@ try:
         OrthancDICOMwebAdapter,
         normalize_dicom_stow_content_type,
     )
-    from backend.clinical.local_imaging import LocalImagingUploadPart
+    from backend.clinical.local_imaging import LocalDicomPayload, LocalImagingUploadPart
     from backend.clinical.repositories import ClinicalRepository, StudyNotFound
     from backend.clinical.services import ClinicalPlatformService
     from backend.biomedparse_demo import (
@@ -158,7 +159,7 @@ except ModuleNotFoundError:
         OrthancDICOMwebAdapter,
         normalize_dicom_stow_content_type,
     )
-    from clinical.local_imaging import LocalImagingUploadPart
+    from clinical.local_imaging import LocalDicomPayload, LocalImagingUploadPart
     from clinical.repositories import ClinicalRepository, StudyNotFound
     from clinical.services import ClinicalPlatformService
     from biomedparse_demo import (
@@ -428,21 +429,30 @@ def _parse_frame_numbers(value: str) -> list[int]:
     return frame_numbers
 
 
-def _multipart_related_response(parts: list[bytes], content_type: str) -> Response:
+def _multipart_related_response(payload: LocalDicomPayload, content_type: str) -> Response:
     boundary = f"radsysx-local-{uuid4().hex}"
     header = f"--{boundary}\r\nContent-Type: {content_type}\r\n\r\n".encode("ascii")
+    end = f"--{boundary}--\r\n".encode("ascii")
+    size = len(end) + sum(len(header) + length + 2 for _, length in payload.ranges)
 
     async def content():
-        for part in parts:
-            yield header
-            yield part
-            yield b"\r\n"
-        yield f"--{boundary}--\r\n".encode("ascii")
+        with await asyncio.to_thread(payload.open) as source:
+            for start, length in payload.ranges:
+                await asyncio.to_thread(source.seek, start)
+                yield header
+                while length:
+                    chunk = await asyncio.to_thread(source.read, min(length, 1024 * 1024))
+                    if not chunk:
+                        raise RuntimeError("Local DICOM object changed during transfer.")
+                    length -= len(chunk)
+                    yield chunk
+                yield b"\r\n"
+        yield end
 
     return StreamingResponse(
         content(),
         media_type=f'multipart/related; type="{content_type}"; boundary={boundary}',
-        headers={"Cache-Control": "no-store"},
+        headers={"Cache-Control": "no-store", "Content-Length": str(size)},
     )
 
 
@@ -626,11 +636,10 @@ async def get_local_imaging_asset_preview(
         axis=axis,
         slice_index=slice_index,
     )
-    return Response(
-        content=preview.content,
-        media_type=preview.media_type,
-        headers={"Cache-Control": "no-store"},
-    )
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    if isinstance(preview.content, Path):
+        return FileResponse(preview.content, media_type=preview.media_type, headers=headers)
+    return Response(content=preview.content, media_type=preview.media_type, headers=headers)
 
 
 local_dicomweb = APIRouter(prefix="/dicom-web/studies", dependencies=[Depends(_require_local_dicomweb)])
@@ -682,23 +691,23 @@ async def local_dicomweb_instance_metadata(study_uid: str, series_uid: str, sop_
 async def local_dicomweb_instance(study_uid: str, series_uid: str, sop_uid: str):
     """Return a local DICOM instance as multipart WADO-RS content."""
     payload = await asyncio.to_thread(local_imaging_importer.read_dicom_instance, study_uid, series_uid, sop_uid)
-    return _multipart_related_response([payload], "application/dicom")
+    return _multipart_related_response(payload, "application/dicom")
 
 
 @local_dicomweb.get("/{study_uid}/series/{series_uid}/instances/{sop_uid}/bulkdata/{tag}")
 async def local_dicomweb_bulkdata(study_uid: str, series_uid: str, sop_uid: str, tag: str):
     """Return local binary bulk data for a DICOM element."""
     payload = await asyncio.to_thread(local_imaging_importer.read_bulk_data, study_uid, series_uid, sop_uid, tag)
-    return _multipart_related_response([payload], "application/octet-stream")
+    return _multipart_related_response(payload, "application/octet-stream")
 
 
 @local_dicomweb.get("/{study_uid}/series/{series_uid}/instances/{sop_uid}/frames/{frames}")
 async def local_dicomweb_frames(study_uid: str, series_uid: str, sop_uid: str, frames: str):
     """Return local uncompressed frame bytes for a DICOM instance."""
-    payloads = await asyncio.to_thread(
+    payload = await asyncio.to_thread(
         local_imaging_importer.read_frames, study_uid, series_uid, sop_uid, _parse_frame_numbers(frames),
     )
-    return _multipart_related_response(payloads, "application/octet-stream")
+    return _multipart_related_response(payload, "application/octet-stream")
 
 
 app.include_router(local_dicomweb)

@@ -527,6 +527,12 @@ def test_local_imaging_study_assets_describe_nifti_gz_nrrd_and_images(
     assert png_preview.headers["content-type"].startswith("image/png")
     assert png_preview.content.startswith(b"\x89PNG\r\n\x1a\n")
 
+    partial = client.get(png_asset["previewUrl"], headers={"Range": "bytes=0-7"})
+    assert partial.status_code == 206
+    assert partial.content == png_preview.content[:8]
+    assert partial.headers["cache-control"] == "no-store"
+    assert partial.headers["x-content-type-options"] == "nosniff"
+
     jpeg_preview = client.get(jpeg_asset["previewUrl"])
     assert jpeg_preview.status_code == 200
     assert jpeg_preview.headers["content-type"].startswith("image/jpeg")
@@ -1006,9 +1012,41 @@ def test_local_dicomweb_batches_frames_and_defers_bulk_values(monkeypatch, tmp_p
     assert client.get(f"{instance}/frames/1,,2").status_code == 400
     assert client.get(f"{instance}/frames/1,3").status_code == 404
     assert client.get(f"{instance}/bulkdata/invalid").status_code == 400
-    assert first + second in client.get(f"{instance}/bulkdata/7FE00010").content
+    with patch.object(Path, "read_bytes", side_effect=AssertionError("buffered whole file")), patch.object(
+        pydicom.filereader, "read_deferred_data_element", wraps=pydicom.filereader.read_deferred_data_element,
+    ) as deferred:
+        full = client.get(instance)
+        bulk = client.get(f"{instance}/bulkdata/7FE00010")
+    if not dataset.file_meta.TransferSyntaxUID.is_deflated:
+        deferred.assert_not_called()
+    for result, parts in [(full, [output.getvalue()]), (bulk, [first + second]), (frames, [second, first])]:
+        assert result.status_code == 200
+        assert int(result.headers["content-length"]) == len(result.content)
+        boundary = result.headers["content-type"].split("boundary=")[1].encode()
+        raw_parts = result.content.split(b"--" + boundary)
+        assert raw_parts[0] == b"" and raw_parts[-1] == b"--\r\n"
+        assert [part.split(b"\r\n\r\n", 1)[1][:-2] for part in raw_parts[1:-1]] == parts
     monkeypatch.setattr(server_module.settings, "local_imaging_max_file_bytes", len(first))
     assert client.get(f"{instance}/frames/1,2").status_code == 413
+
+
+def test_local_dicom_stream_bounds_reads_and_releases_cancelled_transfers(monkeypatch):
+    data = bytes(3 * 1024 * 1024)
+    source = BytesIO(data)
+    payload = server_module.LocalDicomPayload(data)
+    monkeypatch.setattr(payload, "open", lambda: source)
+
+    async def cancel_after_first_chunk():
+        stream = server_module._multipart_related_response(payload, "application/dicom").body_iterator
+        assert (await anext(stream)).startswith(b"--radsysx-local-")
+        assert 0 < len(await anext(stream)) <= 1024 * 1024
+        await stream.aclose()
+
+    asyncio.run(cancel_after_first_chunk())
+    assert source.closed
+    with pytest.raises(server_module.HTTPException) as exc_info:
+        server_module.LocalDicomPayload(data, [(1, len(data))])
+    assert exc_info.value.status_code == 422
 
 
 def test_only_registered_batches_contribute_unique_instances_and_assets(monkeypatch, tmp_path):
