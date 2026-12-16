@@ -13,6 +13,7 @@
 - `/login` establishes local seeded clinical sessions through the backend.
 - `/worklist` is the clinical launch surface and must create opaque imaging launch sessions through the backend.
 - `/worklist` may expose local imaging import and imported-study inspection/analysis controls when backend platform config enables them; native picker, browser input, drag-and-drop imports, ZIP archive submissions, asset summaries, technical analysis, NIFTI slice navigation including paired `.hdr/.img`, NRRD analysis, and preview thumbnails must go through the backend local imaging contract.
+- Only display worklist import actions for a signed session with `study.import` and a runtime with local imaging enabled. Inspection is a separate read permission.
 - In Electron, `/worklist` should prefer `window.radsysxDesktop.importLocalImaging` for native file/folder imports so selected paths and bytes stay in Electron main and upload directly to the backend local imaging import contract with the backend-issued session cookie.
 - `/worklist` may consume `sessionStorage["radsysx.localStart.inspectStudyUid"]` set by the Electron OHIF local-start screen so non-DICOM local imports can fall back into the existing local asset inspection panel without adding a Next.js `/viewer` fallback.
 - `/worklist` may show the BioMedParse integration demo panel only when the backend capability endpoint reports `RADSYSX_BIOMEDPARSE_DEMO_ENABLED=1`. This panel must remain a research/demo preview artifact path, not a clinical DICOM SEG persistence path.

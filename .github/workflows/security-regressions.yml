@@ -20,7 +20,7 @@ jobs:
       - name: Test the clinical bootstrap without optional AI dependencies
         run: |
           python -m pip install -r backend/requirements-clinical.txt
-          python -m pytest backend/tests/test_clinical_platform.py backend/tests/test_local_imaging.py -q
+          python -m pytest backend/tests/test_clinical_*.py backend/tests/test_local_imaging.py -q
       - run: python -m pip install -r backend/requirements-ai.txt numpy uv pip-audit
       - run: python -m pip check
       - run: python -m pytest backend/tests -q

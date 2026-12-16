@@ -22,6 +22,7 @@
 - Restrict automated actions to the typed semantic OHIF adapter. Never expose arbitrary JavaScript, DOM selectors, commands, paths, browser STOW, patient metadata, or provider credentials to a model.
 
 - Runtime DICOMweb roots must come from backend `viewerRuntime`.
+- Render report fields as read-only and omit save/finalize actions when the resolved launch lacks `report.write`. Respect the backend-issued panel flags.
 - Workspace panels must use backend clinical endpoints for reports, AI jobs, derived results, workspace refresh, and audit.
 - Direct browser STOW to Orthanc must remain disabled unless the governed backend contract explicitly changes.
 

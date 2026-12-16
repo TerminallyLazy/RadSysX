@@ -105,7 +105,7 @@
 
     async saveReport(status) {
       const resolved = this.resolvedLaunch();
-      if (!resolved) {
+      if (!resolved?.context.scopes?.includes("report.write")) {
         return;
       }
 
@@ -237,6 +237,7 @@
     render() {
       const resolved = this.resolvedLaunch();
       const report = this.latestReport();
+      const canWriteReport = resolved?.context.scopes?.includes("report.write");
       const flags = this.featureFlags();
       const workspace = this.state.workspace;
       const auditItems = workspace?.audit?.slice(0, 8) ?? [];
@@ -281,16 +282,18 @@
                   <div class="radsysx-section-title">Report</div>
                   <label class="radsysx-field">
                     <span>Findings</span>
-                    <textarea id="radsysx-findings" rows="5">${escapeHtml(this.state.draftFindings)}</textarea>
+                    <textarea id="radsysx-findings" rows="5" ${canWriteReport ? "" : "readonly"}>${escapeHtml(this.state.draftFindings)}</textarea>
                   </label>
                   <label class="radsysx-field">
                     <span>Impression</span>
-                    <textarea id="radsysx-impression" rows="4">${escapeHtml(this.state.draftImpression)}</textarea>
+                    <textarea id="radsysx-impression" rows="4" ${canWriteReport ? "" : "readonly"}>${escapeHtml(this.state.draftImpression)}</textarea>
                   </label>
-                  <div class="radsysx-row">
-                    <button class="radsysx-primary-button" data-action="save-draft" type="button">Save draft</button>
-                    <button class="radsysx-ghost-button" data-action="finalize-report" type="button">Finalize</button>
-                  </div>
+                  ${canWriteReport ? `
+                    <div class="radsysx-row">
+                      <button class="radsysx-primary-button" data-action="save-draft" type="button">Save draft</button>
+                      <button class="radsysx-ghost-button" data-action="finalize-report" type="button">Finalize</button>
+                    </div>
+                  ` : '<div class="radsysx-caption">Read-only report</div>'}
                   <div class="radsysx-caption">
                     Latest status: ${escapeHtml(report?.status ?? "No report yet")}
                   </div>

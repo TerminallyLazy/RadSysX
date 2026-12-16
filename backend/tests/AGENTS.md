@@ -10,6 +10,7 @@
 
 ## Local Contracts
 
+- `test_clinical_permissions.py` exercises cross-persona launch isolation, narrowed scopes, read-only QA, signature rotation, expiry and report ownership.
 - Clinical tests should exercise backend-authoritative contracts rather than browser-local state.
 - Tests must not depend on committed local databases, live PHI, or machine-local dependency paths.
 - Use fixtures and synthetic/de-identified data. `conftest.py` must select a unique temporary database and imaging root and isolate operator settings before collection. Several modules import the application at module scope, so a per-test fixture is too late. Never unlink a shared test database.
@@ -21,7 +22,7 @@
 
 ## Verification
 
-- `python3 -m pytest backend/tests/test_clinical_platform.py backend/tests/test_local_imaging.py`
+- `python3 -m pytest backend/tests/test_clinical_*.py backend/tests/test_local_imaging.py`
 - CI tests the clinical platform and `test_local_imaging.py` before installing AI dependencies, then runs `python3 -m pytest backend/tests -q` with the AI requirements and NumPy. Keep collection GPU-independent. `test_heatmap_validation.py` exercises the research router and synthetic NPZ files without model weights.
 
 - Run `.venv-research/bin/python -m pytest backend/tests/research_runtime.py -q` separately in the resolved research environment. This check constructs the actual graph with synthetic model output and blocks network access.

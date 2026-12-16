@@ -41,7 +41,7 @@ from .contracts import (
 )
 from .dicomweb import DICOMwebAdapter, UploadedDicomPart
 from .local_imaging import LocalImagingImporter, LocalImagingUploadPart
-from .repositories import ClinicalRepository
+from .repositories import ClinicalRepository, ReportStudyConflict
 
 
 class ClinicalPlatformService:
@@ -83,6 +83,9 @@ class ClinicalPlatformService:
         actor: SessionClaims,
         source_ip: str,
     ) -> ImagingLaunchResponse:
+        scopes = list(dict.fromkeys(request.requested_scopes or actor.scopes))
+        if "study.read" not in scopes or not set(scopes).issubset(actor.scopes):
+            raise HTTPException(status_code=403, detail="Invalid viewer permissions.")
         worklist_row = self._repository.get_worklist_row(request.study_instance_uid)
         if worklist_row is None:
             raise HTTPException(status_code=404, detail="Study was not found on the worklist.")
@@ -100,7 +103,7 @@ class ClinicalPlatformService:
             mode=request.mode,
             signed_at=self._format_dt(signed_at),
             expires_at=self._format_dt(expires_at),
-            scopes=request.requested_scopes or self._default_scopes_for_role(actor.primary_role),
+            scopes=scopes,
         )
         signature = self._sign_context(context)
         launch_token = self._repository.create_launch_session(
@@ -139,15 +142,21 @@ class ClinicalPlatformService:
         source_ip: str,
     ) -> ImagingLaunchResolveResponse:
         session = self._repository.get_launch_session(launch_token)
-        if session is None:
+        if (
+            session is None
+            or session.actor_user_id != actor.username
+            or session.actor_role != actor.primary_role
+            or not hmac.compare_digest(self._sign_context(session.context), session.signature)
+        ):
             raise HTTPException(status_code=404, detail="Launch session was not found.")
-
-        if parse_iso_z(session.expires_at) < utc_now():
+        if min(parse_iso_z(session.expires_at), parse_iso_z(session.context.expires_at)) <= utc_now():
             raise HTTPException(status_code=410, detail="Launch session has expired.")
+        if "study.read" not in session.context.scopes or not set(session.context.scopes).issubset(actor.scopes):
+            raise HTTPException(status_code=403, detail="Viewer permissions are no longer available.")
 
         study_wado_rs_uri = self._public_study_wado_uri(session.context.study_instance_uid)
-
-        self._repository.add_audit_event(
+        self._repository.record_launch_resolution(
+            launch_token,
             self._build_audit_event(
                 actor_user_id=actor.username,
                 actor_role=actor.primary_role,
@@ -203,6 +212,12 @@ class ClinicalPlatformService:
         trace_id: str | None = None,
     ) -> StudyWorkspace:
         workspace = self._repository.get_study_workspace(study_uid)
+        if workspace.worklist_row is None:
+            raise HTTPException(status_code=404, detail="Study was not found on the worklist.")
+        if "report.read" not in actor.scopes:
+            workspace.reports = []
+        if "audit.read" not in actor.scopes:
+            workspace.audit = []
         self._repository.add_audit_event(
             self._build_audit_event(
                 actor_user_id=actor.username,
@@ -223,7 +238,10 @@ class ClinicalPlatformService:
         actor: SessionClaims,
         source_ip: str,
     ) -> ReportRecord:
-        record = self._repository.save_report(request, author_user_id=actor.username)
+        try:
+            record = self._repository.save_report(request, author_user_id=actor.username)
+        except ReportStudyConflict as exc:
+            raise HTTPException(status_code=409, detail="Report does not belong to this study.") from exc
         audit_action = (
             AuditAction.FINALIZE_REPORT
             if request.status in {ReportStatus.FINAL, ReportStatus.AMENDED}
@@ -344,12 +362,6 @@ class ClinicalPlatformService:
         events = self._repository.list_audit_events(study_uid)
         return AuditStudyResponse(study_instance_uid=study_uid, events=events)
 
-    def _default_scopes_for_role(self, actor_role: str) -> list[str]:
-        scopes = ["study.read", "report.read"]
-        if actor_role in {"radiologist", "attending", "admin"}:
-            scopes.extend(["report.write", "derived.write", "ai.run"])
-        return scopes
-
     def _public_study_wado_uri(self, study_uid: str) -> str:
         root = self._settings.dicomweb_wado_root or "/dicom-web"
         return f"{root}/studies/{study_uid}"
@@ -367,11 +379,11 @@ class ClinicalPlatformService:
             stow_root=self._settings.dicomweb_stow_root if direct_stow_enabled else "",
             auth_mode=self._settings.auth_mode,
             feature_flags=ViewerFeatureFlags(
-                local_file_import=self._settings.local_imaging_enabled,
-                report_panel=True,
-                ai_panel=True,
-                derived_panel=True,
-                audit_panel=True,
+                local_file_import=self._settings.local_imaging_enabled and "study.import" in context.scopes,
+                report_panel="report.read" in context.scopes,
+                ai_panel="ai.run" in context.scopes,
+                derived_panel="derived.write" in context.scopes,
+                audit_panel="audit.read" in context.scopes,
                 direct_stow=direct_stow_enabled,
             ),
         )

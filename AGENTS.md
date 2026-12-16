@@ -152,7 +152,8 @@ Last updated: 2026-12-16
 
 - Do not put PHI-bearing launch context directly into viewer URLs.
 - SMART launches may use the standard opaque `iss`, `launch`, `client_id`, `code`, and `state` parameters on `/viewer/fhir-viewer`; do not add patient identifiers, FHIR payloads, or access tokens to that URL.
-- Use opaque launch tokens, then resolve server-side.
+- Use opaque launch tokens. On resolution, verify the issuing actor and role, context signature, expiry, and current permissions before recording a successful view. A requested viewer scope can only narrow the signed session.
+- The seeded QA persona reads studies, reports and audit history. Both radiologist personas can also import studies, save reports, run AI and store derived results. Authorize every mutation on the backend, including when a UI control is hidden.
 - Do not write uploads into public static paths for clinical workflows. Protect local DICOMweb reads with signed `study.read` authorization and no-store responses.
 - Do not log patient names, identifiers, DICOM tags, or FHIR payloads casually.
 - Keep AI execution server-side for governed workflows.
@@ -221,7 +222,7 @@ Last updated: 2026-12-16
 - Desktop native picker bridge import smoke test: `npm run desktop:smoke:picker-import`
 - Desktop hydrated UI local import smoke test: `npm run desktop:smoke:ui-import`
 - Desktop imported-DICOM viewer launch smoke test: `npm run desktop:smoke:viewer-launch`
-- Clinical backend tests: `. .venv/bin/activate && python3 -m pytest backend/tests/test_clinical_platform.py backend/tests/test_local_imaging.py`
+- Clinical backend tests: `. .venv/bin/activate && python3 -m pytest backend/tests/test_clinical_*.py backend/tests/test_local_imaging.py`
 - Legacy research runtime: `RADSYSX_APP_MODE=research .venv-research/bin/python backend/server.py` after installing `backend/requirements.txt` into that separate Python 3.12 environment.
 - Frontend dev server: `npm run dev --workspace frontend`
 - Viewer dev server: `npm run dev --workspace viewer`

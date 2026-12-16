@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta
 
-from itsdangerous import BadSignature, URLSafeSerializer
+from itsdangerous import BadData, URLSafeSerializer
 
 from .config import ClinicalPlatformSettings
 from .contracts import SessionClaims, utc_now, to_iso_z, parse_iso_z
@@ -18,27 +18,31 @@ class SeededPersona:
     scopes: tuple[str, ...]
 
 
+READ_SCOPES = ("study.read", "report.read", "audit.read")
+RADIOLOGIST_SCOPES = (*READ_SCOPES, "study.import", "report.write", "derived.write", "ai.run")
+
+
 SEEDED_PERSONAS: dict[str, SeededPersona] = {
     "demo-radiologist": SeededPersona(
         sub="user-demo-radiologist",
         username="demo-radiologist",
         name="Demo Radiologist",
         roles=("radiologist",),
-        scopes=("study.read", "report.read", "report.write", "derived.write", "ai.run"),
+        scopes=RADIOLOGIST_SCOPES,
     ),
     "attending-radiologist": SeededPersona(
         sub="user-attending-radiologist",
         username="attending-radiologist",
         name="Attending Radiologist",
         roles=("attending", "radiologist"),
-        scopes=("study.read", "report.read", "report.write", "derived.write", "ai.run"),
+        scopes=RADIOLOGIST_SCOPES,
     ),
     "qa-reviewer": SeededPersona(
         sub="user-qa-reviewer",
         username="qa-reviewer",
         name="QA Reviewer",
         roles=("qa",),
-        scopes=("study.read", "report.read", "audit.read"),
+        scopes=READ_SCOPES,
     ),
 }
 
@@ -80,10 +84,7 @@ class ClinicalSessionManager:
 
         try:
             payload = self._serializer.loads(token)
-        except BadSignature:
+            session = SessionClaims.model_validate(payload)
+            return session if parse_iso_z(session.expires_at) > utc_now() else None
+        except (BadData, ValueError, OverflowError):
             return None
-
-        session = SessionClaims.model_validate(payload)
-        if parse_iso_z(session.expires_at) <= utc_now():
-            return None
-        return session

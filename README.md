@@ -56,6 +56,10 @@ Those capabilities remain part of RadSysX, but they are not the clinical source 
 7. OHIF binds to the returned runtime and same-origin DICOMweb roots
 8. `GET /api/studies/{studyUid}/workspace`
 9. Persist reports, AI jobs, derived results, and audit through backend contracts
+
+The local QA persona can read studies, reports and audit events. The two radiologist personas can also import studies, save reports, run AI and store derived results. Sign in again after upgrading to refresh the permissions in an older cookie. Seeded local login is for development.
+
+A launch belongs to its issuing user and role. If supplied, `requestedScopes` must include `study.read` and be a subset of the signed session permissions. Signatures, permissions and expiry are checked again at resolution. Reports stay attached to their original studies.
 10. Persist uploaded derived DICOM through `POST /api/derived-results/stow`
 
 ## FHIR Viewer

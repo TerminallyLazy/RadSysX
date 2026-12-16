@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from .contracts import (
     AIJobCreateRequest,
@@ -34,6 +34,10 @@ from .models import (
     ReportModel,
     StudyModel,
 )
+
+
+class ReportStudyConflict(ValueError):
+    """The report identifier is already bound to another study."""
 
 
 class ClinicalRepository:
@@ -121,9 +125,6 @@ class ClinicalRepository:
             if model is None:
                 return None
 
-            model.resolved_at = utc_now()
-            session.commit()
-
             return LaunchSessionRecord(
                 launch_token=model.launch_token,
                 context=model.context_json,
@@ -135,6 +136,15 @@ class ClinicalRepository:
                 resolved_at=to_iso_z(model.resolved_at) if model.resolved_at else None,
             )
 
+    def record_launch_resolution(self, launch_token: str, event: AuditEvent) -> None:
+        with self._session_factory.begin() as session:
+            session.execute(
+                update(ImagingLaunchSessionModel)
+                .where(ImagingLaunchSessionModel.launch_token == launch_token)
+                .values(resolved_at=utc_now())
+            )
+            session.add(self._audit_model(event))
+
     def save_report(
         self,
         request: ReportDraftRequest,
@@ -142,8 +152,10 @@ class ClinicalRepository:
         author_user_id: str,
     ) -> ReportRecord:
         with self._session_factory() as session:
-            study = self._ensure_study(session, request.study_instance_uid)
             model = session.get(ReportModel, request.report_id) if request.report_id else None
+            if model is not None and model.study_instance_uid != request.study_instance_uid:
+                raise ReportStudyConflict()
+            study = self._ensure_study(session, request.study_instance_uid)
             now = utc_now()
             request_status = self._enum_value(request.status)
 

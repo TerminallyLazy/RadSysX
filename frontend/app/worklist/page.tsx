@@ -446,7 +446,7 @@ export default function WorklistPage() {
             </div>
           )}
 
-          {config?.localImagingEnabled && (
+          {config?.localImagingEnabled && session?.scopes.includes("study.import") && (
             <div
               data-testid="local-import-panel"
               onDragEnter={handleLocalImportDragEnter}

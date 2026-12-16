@@ -404,22 +404,19 @@ def _optional_session(request: Request) -> SessionClaims | None:
     return session_manager.loads(request.cookies.get(session_manager.cookie_name))
 
 
-def _require_session(request: Request) -> SessionClaims:
+def _require_session(request: Request, scope: str = "study.read") -> SessionClaims:
     session = _optional_session(request)
     if session is None:
         raise HTTPException(status_code=401, detail="Clinical session required.")
+    if scope not in session.scopes:
+        raise HTTPException(status_code=403, detail="Insufficient clinical permissions.")
     return session
-
-
-def _require_study_read(request: Request) -> None:
-    if "study.read" not in _require_session(request).scopes:
-        raise HTTPException(status_code=403, detail="Study read access required.")
 
 
 async def _require_local_dicomweb(request: Request, response: Response) -> None:
     if not settings.local_imaging_enabled:
         raise HTTPException(status_code=404, detail="Local DICOMweb is not enabled for this runtime.")
-    _require_study_read(request)
+    _require_session(request)
     response.headers["Cache-Control"] = "no-store"
 
 
@@ -540,7 +537,7 @@ async def import_local_imaging(
     """Import local medical image files into the local workspace store."""
     if not settings.local_imaging_enabled:
         raise HTTPException(status_code=403, detail="Local imaging import is disabled for this runtime.")
-    actor = _require_session(http_request)
+    actor = _require_session(http_request, "study.import")
     if not files:
         raise HTTPException(status_code=400, detail="At least one file is required.")
     if len(files) > settings.local_imaging_max_files:
@@ -586,7 +583,7 @@ async def get_local_imaging_study_assets(
     """Return safe local asset metadata and deterministic analysis hints for an imported study."""
     if not settings.local_imaging_enabled:
         raise HTTPException(status_code=403, detail="Local imaging import is disabled for this runtime.")
-    _require_study_read(http_request)
+    _require_session(http_request)
     return await asyncio.to_thread(local_imaging_importer.study_assets, study_uid)
 
 
@@ -598,7 +595,7 @@ async def get_local_imaging_study_analysis(
     """Return deterministic backend-side technical analysis for an imported local study."""
     if not settings.local_imaging_enabled:
         raise HTTPException(status_code=403, detail="Local imaging import is disabled for this runtime.")
-    _require_study_read(http_request)
+    _require_session(http_request)
     return await asyncio.to_thread(local_imaging_importer.study_analysis, study_uid)
 
 
@@ -613,7 +610,7 @@ async def get_local_imaging_asset_preview(
     """Return a backend-mediated local asset preview without exposing private storage paths."""
     if not settings.local_imaging_enabled:
         raise HTTPException(status_code=403, detail="Local imaging import is disabled for this runtime.")
-    _require_study_read(http_request)
+    _require_session(http_request)
     preview = await asyncio.to_thread(
         local_imaging_importer.preview_asset,
         study_uid,
@@ -718,7 +715,7 @@ async def get_study_workspace(
 @app.post("/api/reports/draft")
 async def save_report(request: ReportDraftRequest, http_request: Request):
     """Create or update a report draft with provenance references."""
-    actor = _require_session(http_request)
+    actor = _require_session(http_request, "report.write")
     return clinical_service.save_report(
         request,
         actor=actor,
@@ -729,7 +726,7 @@ async def save_report(request: ReportDraftRequest, http_request: Request):
 @app.post("/api/ai/jobs")
 async def submit_ai_job(request: AIJobCreateRequest, http_request: Request):
     """Queue an AI job under governance rules."""
-    actor = _require_session(http_request)
+    actor = _require_session(http_request, "ai.run")
     return clinical_service.submit_ai_job(
         request,
         actor=actor,
@@ -740,7 +737,7 @@ async def submit_ai_job(request: AIJobCreateRequest, http_request: Request):
 @app.get("/api/ai/biomedparse-demo/capabilities", response_model=BiomedParseDemoCapabilities)
 async def get_biomedparse_demo_capabilities(http_request: Request):
     """Return the optional research BioMedParse demo state without loading model code."""
-    _require_session(http_request)
+    _require_session(http_request, "ai.run")
     return biomedparse_demo_capabilities()
 
 
@@ -750,14 +747,14 @@ async def run_biomedparse_integration_demo(
     http_request: Request,
 ):
     """Run the opt-in BioMedParse v2 demo as an isolated worker process."""
-    _require_session(http_request)
+    _require_session(http_request, "ai.run")
     return await run_biomedparse_demo(request)
 
 
 @app.get("/api/ai/biomedparse-demo/runs/{run_id}/mask.npz")
 async def get_biomedparse_demo_mask(run_id: str, http_request: Request):
     """Return the mask NPZ for a completed BioMedParse demo run."""
-    _require_session(http_request)
+    _require_session(http_request, "ai.run")
     return FileResponse(
         biomedparse_demo_artifact_path(run_id, "mask.npz"),
         media_type="application/octet-stream",
@@ -769,7 +766,7 @@ async def get_biomedparse_demo_mask(run_id: str, http_request: Request):
 @app.get("/api/ai/biomedparse-demo/runs/{run_id}/preview.png")
 async def get_biomedparse_demo_preview(run_id: str, http_request: Request):
     """Return the preview PNG for a completed BioMedParse demo run."""
-    _require_session(http_request)
+    _require_session(http_request, "ai.run")
     return FileResponse(
         biomedparse_demo_artifact_path(run_id, "preview.png"),
         media_type="image/png",
@@ -781,7 +778,7 @@ async def get_biomedparse_demo_preview(run_id: str, http_request: Request):
 @app.post("/api/derived-results")
 async def store_derived_results(request: DerivedResultRequest, http_request: Request):
     """Stage non-binary derived DICOM result references through the imaging gateway contract."""
-    actor = _require_session(http_request)
+    actor = _require_session(http_request, "derived.write")
     return await clinical_service.store_derived_results(
         request,
         actor=actor,
@@ -803,7 +800,7 @@ async def store_derived_results_stow(
     files: list[UploadFile] = File(...),
 ):
     """Store PS3.10 DICOM instances through the backend STOW gateway."""
-    actor = _require_session(http_request)
+    actor = _require_session(http_request, "derived.write")
     try:
         metadata_json = json.loads(metadata) if metadata else {}
     except json.JSONDecodeError as exc:
@@ -845,7 +842,7 @@ async def store_derived_results_stow(
 @app.get("/api/audit/studies/{study_uid}")
 async def get_study_audit(study_uid: str, http_request: Request):
     """Return audit events tied to a study instance UID."""
-    _require_session(http_request)
+    _require_session(http_request, "audit.read")
     return clinical_service.list_audit_events(study_uid)
 
 

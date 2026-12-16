@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -49,4 +50,26 @@ assert.ok(fs.existsSync(path.join(viewerRoot, 'dist', 'oidc-client-ts.min.js')))
 const index = fs.readFileSync(path.join(viewerRoot, 'dist', 'index.html'), 'utf8');
 assert.ok(index.includes('resolveViewerBasePath'), 'minification must not remove the deployment base bootstrap');
 assert.ok(!/window\.PUBLIC_URL\s*=\s*["']\/["']/.test(index), 'no later assignment may reset the viewer base');
+const elements = new Map();
+const launch = {
+  context: { scopes: ['study.read', 'report.read', 'audit.read'] },
+  viewerRuntime: { featureFlags: { reportPanel: true, auditPanel: true, aiPanel: false, derivedPanel: false } },
+};
+vm.runInNewContext(fs.readFileSync(path.join(viewerRoot, 'dist', 'radsysx-ohif-extension.js'), 'utf8'), {
+  window: { React: {}, __RADSYSX_LAUNCH__: launch },
+  HTMLElement: class { querySelector() { return null; } },
+  customElements: { get: name => elements.get(name), define: (name, value) => elements.set(name, value) },
+  document: { body: {}, querySelectorAll: () => [] },
+  MutationObserver: class { observe() {} },
+});
+const Panel = elements.get('radsysx-workspace-panel');
+const panel = new Panel();
+panel.state = { draftFindings: 'Synthetic findings' };
+panel.render();
+assert.match(panel.innerHTML, /readonly>Synthetic findings/);
+assert.doesNotMatch(panel.innerHTML, /save-draft|finalize-report|queue-ai|upload-sr|upload-seg/);
+launch.context.scopes.push('report.write');
+panel.render();
+assert.match(panel.innerHTML, /save-draft/);
+assert.doesNotMatch(panel.innerHTML, /readonly>/);
 console.log('Security dependency compatibility and build provenance checks passed.');

@@ -1,0 +1,114 @@
+"""Cross-persona tests for governed launch, study access and clinical mutations."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import server
+
+STUDY = "1.2.840.113619.2.55.3.604688123.1234.1700000001.101"
+LAUNCH = "/api/imaging/launch"
+DRAFT = {"studyInstanceUID": STUDY, "status": "draft", "findingsSummary": "Synthetic", "impression": "Synthetic"}
+
+
+def signed_in(username="demo-radiologist"):
+    browser = TestClient(server.app)
+    assert browser.post("/api/auth/local-login", json={"username": username}).status_code == 200
+    return browser
+
+
+def test_read_only_persona_cannot_mutate_studies_or_request_write_permissions(monkeypatch, tmp_path):
+    browser = signed_in("qa-reviewer")
+    monkeypatch.setattr(server.settings, "local_imaging_enabled", True)
+    monkeypatch.setattr(server.settings, "local_imaging_storage_dir", str(tmp_path))
+    assert browser.get("/api/worklist").status_code == 200
+    assert browser.get(f"/api/audit/studies/{STUDY}").status_code == 200
+    for extra in ["report.write", "ai.run", "derived.write", "study.import", "unknown"]:
+        request = {"studyInstanceUID": STUDY, "requestedScopes": ["study.read", extra]}
+        assert browser.post(LAUNCH, json=request).status_code == 403
+    response = browser.post(LAUNCH, json={"studyInstanceUID": STUDY})
+    token = response.json()["launchToken"]
+    resolved = browser.get(f"{LAUNCH}/resolve", params={"launch": token}).json()
+    assert set(resolved["context"]["scopes"]) == {"study.read", "report.read", "audit.read"}
+    flags = resolved["viewerRuntime"]["featureFlags"]
+    assert flags["reportPanel"] and flags["auditPanel"]
+    assert not any(flags[key] for key in ["localFileImport", "aiPanel", "derivedPanel", "directStow"])
+
+    assert browser.post("/api/reports/draft", json=DRAFT).status_code == 403
+    assert browser.post("/api/ai/jobs", json={
+        "studyInstanceUID": STUDY, "kind": "triage", "modelId": "synthetic",
+        "modelVersion": "1", "inputHash": "synthetic", "workflowMode": "shadow",
+    }).status_code == 403
+    assert browser.post("/api/derived-results", json={"objects": [{
+        "studyInstanceUID": STUDY, "objectType": "sr", "storageClass": "SR", "payloadRef": "synthetic",
+    }]}).status_code == 403
+    files = {"files": ("synthetic.dcm", b"DICM", "application/dicom")}
+    assert browser.post("/api/derived-results/stow", files=files, data={
+        "studyInstanceUID": STUDY, "objectType": "seg", "storageClass": "SEG",
+    }).status_code == 403
+    assert browser.post("/api/local-imaging/import", files=files).status_code == 403
+    assert not list(tmp_path.iterdir())
+
+
+def test_launch_is_bound_to_the_issuing_actor_and_current_permissions():
+    browser = signed_in()
+    token = browser.post(LAUNCH, json={"studyInstanceUID": STUDY}).json()["launchToken"]
+    resolve = f"{LAUNCH}/resolve?launch={token}"
+    assert signed_in("attending-radiologist").get(resolve).status_code == 404
+
+    restricted = TestClient(server.app)
+    manager = server.session_manager
+    claims = manager.issue_for_username("demo-radiologist")
+    claims.scopes = ["study.read"]
+    restricted.cookies.set(manager.cookie_name, manager.dumps(claims))
+    assert restricted.get(resolve).status_code == 403
+    assert server.clinical_repository.get_launch_session(token).resolved_at is None
+    assert browser.get(resolve).status_code == 200
+    assert server.clinical_repository.get_launch_session(token).resolved_at is not None
+    workspace = restricted.get(f"/api/studies/{STUDY}/workspace").json()
+    assert not workspace["audit"] and not workspace["reports"]
+    assert restricted.get(f"/api/audit/studies/{STUDY}").status_code == 403
+
+
+@pytest.mark.parametrize("invalid", ["expired", "signature"])
+def test_failed_launch_validation_never_marks_it_resolved(monkeypatch, invalid):
+    browser = signed_in()
+    if invalid == "expired":
+        monkeypatch.setattr(server.settings, "launch_ttl_seconds", -1)
+    token = browser.post(LAUNCH, json={"studyInstanceUID": STUDY}).json()["launchToken"]
+    if invalid == "signature":
+        monkeypatch.setattr(server.settings, "clinical_api_secret", "rotated-synthetic-key")
+    before = len(server.clinical_repository.list_audit_events(STUDY))
+    response = browser.get(f"{LAUNCH}/resolve", params={"launch": token})
+    assert response.status_code == (410 if invalid == "expired" else 404)
+    assert server.clinical_repository.get_launch_session(token).resolved_at is None
+    assert len(server.clinical_repository.list_audit_events(STUDY)) == before
+
+
+def test_workspace_reads_and_foreign_report_updates_cannot_create_a_new_study():
+    browser = signed_in()
+    missing = "2.25.9023155"
+    assert browser.get(f"/api/studies/{missing}/workspace").status_code == 404
+    report_id = browser.post("/api/reports/draft", json=DRAFT).json()["reportId"]
+    response = browser.post("/api/reports/draft", json={**DRAFT, "reportId": report_id, "studyInstanceUID": missing})
+    assert response.status_code == 409
+    assert server.clinical_repository.get_worklist_row(missing) is None
+    assert any(r.report_id == report_id for r in server.clinical_repository.get_study_workspace(STUDY).reports)
+
+
+def test_explicit_launch_permissions_can_narrow_the_viewer():
+    browser = signed_in()
+    response = browser.post(LAUNCH, json={"studyInstanceUID": STUDY, "requestedScopes": ["study.read"]})
+    assert response.status_code == 200
+    launch = browser.get(f"{LAUNCH}/resolve", params={"launch": response.json()["launchToken"]}).json()
+    assert launch["context"]["scopes"] == ["study.read"]
+    assert not any(launch["viewerRuntime"]["featureFlags"].values())
+
+
+def test_unreadable_signed_session_expiry_is_anonymous():
+    browser = TestClient(server.app)
+    manager = server.session_manager
+    claims = manager.issue_for_username("demo-radiologist")
+    claims.expires_at = "invalid"
+    browser.cookies.set(manager.cookie_name, manager.dumps(claims))
+    assert browser.get("/api/auth/session").json() == {"authenticated": False, "session": None}
+    assert browser.get("/api/worklist").status_code == 401

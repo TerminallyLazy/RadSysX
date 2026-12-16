@@ -40,7 +40,7 @@
 - The cache fingerprint includes the source-build script, pinned input files, viewer manifest, and root lockfile. Desktop checks the same fingerprint.
 - Audit with `npm run audit:ohif --workspace viewer`; keep all advisory severities enabled.
 
-- `test-security-dependencies.mjs` checks actual resolved query-string behavior, the validation ReDoS fix, absence of the retired OIDC asset, and generated build provenance.
+- `test-security-dependencies.mjs` checks the generated read-only and writable workspace controls, language detection, viewer React provenance, and actual resolved query-string behavior, the validation ReDoS fix, absence of the retired OIDC asset, and generated build provenance.
 
 - Live tests cover research-selection save/attestation boundaries, stale catalog response suppression, preserved selection on catalog failure, and credential changes updating research availability without replacing a pending dropdown selection. Shared compile checks include research settings and catalog response shapes.
 - Shared compile assertions also cover bidirectional evidence-review detail/start/retry/availability shapes. Their independent HTTP contract never modifies the live conversation protocol.
