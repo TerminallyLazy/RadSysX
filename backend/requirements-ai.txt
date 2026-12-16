@@ -7,7 +7,7 @@ deepagents==0.7.17
 langchain-google-genai==4.4.0
 langchain==1.4.2
 langchain-core==1.6.4
-langgraph==1.2.12
+langgraph==1.2.25
 websockets==16.1.1
 cryptography==50.0.1
 langchain-nvidia-ai-endpoints==1.4.3
