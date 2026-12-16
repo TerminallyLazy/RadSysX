@@ -13,6 +13,8 @@
 The two surfaces are not interchangeable.
 The repo also includes an Electron desktop fast path that opens directly into OHIF local DICOM mode and runs the local clinical shell without the Docker/nginx/Orthanc composition required for full governed archive validation.
 
+[Upgrade notes, measured performance and verification coverage](MODERNIZATION_VERIFICATION.md)
+
 ## Platform Overview
 
 The current repo contains both:
