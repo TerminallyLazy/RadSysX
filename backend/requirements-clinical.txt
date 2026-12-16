@@ -1,11 +1,11 @@
 # Governed clinical dependency set for Linux bootstrap and the local clinical stack.
 # Keeps the clinical validation path separate from research/agent/audio extras.
-fastapi==0.141.1
+fastapi==0.168.1
 httpx==0.28.1
 itsdangerous==2.2.0
-pydantic==2.13.5
+pydantic==2.14.4
 pydicom==3.0.2
-pytest==9.0.3
-python-multipart==0.0.31
-SQLAlchemy==2.0.38
-uvicorn==0.23.2
+pytest==9.2.0
+python-multipart==0.0.34
+SQLAlchemy==2.0.59
+uvicorn==0.57.0
