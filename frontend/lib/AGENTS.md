@@ -6,7 +6,7 @@
 
 ## Ownership
 
-- Owns `api.ts`, `clinical/`, `cornerstone/`, `hooks/`, `server/`, `services/`, `types/`, `utils/`, `db.ts`, `env.ts`, and toast helpers.
+- Owns `api.ts`, `clinical/`, `cornerstone/`, `hooks/`, `server/`, `services/`, `types/`, `utils/`, `env.ts`, and toast helpers.
 
 ## Local Contracts
 

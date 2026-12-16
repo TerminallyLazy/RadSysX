@@ -11,6 +11,7 @@
 
 ## Local Contracts
 
+- `schema.prisma` is a historical research reference. No active workspace build or clinical workflow requires a generated Prisma client.
 - The clinical shell is `frontend/app/login/page.tsx` and `frontend/app/worklist/page.tsx`.
 - `frontend/app/page.tsx` is a surface selector, not the clinical viewer runtime.
 - There is no supported Next.js `/viewer` fallback. The public clinical viewer route is served by the dedicated `viewer/` app through nginx.

@@ -21,10 +21,12 @@ Use Node.js 24+, Git, and Python 3.12. First viewer builds download the pinned u
 
 ```sh
 npm ci --legacy-peer-deps --ignore-scripts
-npx prisma generate --schema frontend/schema.prisma
 npm audit
+npm run lint --workspace frontend -- --max-warnings 0
+npm test --workspace frontend
 npm run type-check
 npm run build
+npm run test:routes --workspace frontend
 npm run audit:ohif --workspace viewer
 npm run test:security --workspace viewer
 npm run test:fhir-bridge --workspace viewer

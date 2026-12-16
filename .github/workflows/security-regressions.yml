@@ -42,7 +42,6 @@ jobs:
           cache: npm
       - run: npm ci --legacy-peer-deps --ignore-scripts
       - run: npm audit
-      - run: npx prisma generate --schema frontend/schema.prisma
       - run: npm test --workspace @radsysx/clinical-web
       - run: npm test --workspace frontend
       - run: npm run lint --workspace frontend -- --max-warnings 0
