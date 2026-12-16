@@ -10,13 +10,13 @@ import struct
 import zipfile
 import zlib
 from collections import defaultdict
-from collections.abc import Iterable
-from contextlib import nullcontext
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from io import SEEK_END, BytesIO
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import BinaryIO, Literal
 from uuid import uuid4
 
 import pydicom
@@ -34,7 +34,6 @@ from .contracts import (
     LocalImagingStudyAssetsResponse,
     LocalImagingStudyFinding,
 )
-from .repositories import ClinicalRepository
 
 DICOMDIR_SOP_CLASS_UID = "1.2.840.10008.1.3.10"
 COMMON_IMAGE_EXTENSIONS = {"bmp", "gif", "jpg", "jpeg", "png", "tif", "tiff"}
@@ -95,15 +94,12 @@ VOLUME_BLOCK_BYTES = 128 * 1024
 
 @dataclass(frozen=True)
 class LocalImagingUploadPart:
-    filename: str
-    content_type: str | None
-    relative_path: str | None
-    data: bytes
+    relative_path: str
+    stream: BinaryIO
 
 
 @dataclass(frozen=True)
 class _DetectedFile:
-    original_name: str
     relative_path: str
     stored_path: str
     size: int
@@ -131,21 +127,15 @@ class LocalImagingPreview:
 
 
 class LocalImagingImporter:
-    def __init__(
-        self,
-        settings: ClinicalPlatformSettings,
-        repository: ClinicalRepository,
-    ) -> None:
+    def __init__(self, settings: ClinicalPlatformSettings) -> None:
         self._settings = settings
-        self._repository = repository
 
-    def import_uploads(
-        self,
-        uploads: list[LocalImagingUploadPart],
-    ) -> LocalImagingImportResponse:
+    @contextmanager
+    def stage_uploads(self, uploads: list[LocalImagingUploadPart]) -> Iterator[LocalImagingImportResponse]:
+        """Keep private files only if study and audit registration also succeeds."""
         import_id = f"import-{uuid4()}"
         import_root = Path(self._settings.local_imaging_storage_dir) / import_id
-        import_root.mkdir(parents=True, exist_ok=False)
+        import_root.mkdir(mode=0o700, parents=True, exist_ok=False)
 
         warnings: list[str] = []
         detected_files: list[_DetectedFile] = []
@@ -153,9 +143,12 @@ class LocalImagingImporter:
         rejected_files = 0
 
         try:
-            expanded_uploads = self._expand_archive_uploads(uploads, warnings)
-            for index, upload in enumerate(expanded_uploads, start=1):
-                detected = self._store_and_detect(upload, import_root, index)
+            remaining = self._settings.local_imaging_max_total_bytes
+            for index, upload in enumerate(self._expand_archive_uploads(uploads, warnings), start=1):
+                if index > self._settings.local_imaging_max_files:
+                    raise HTTPException(status_code=413, detail="Too many files after archive expansion.")
+                detected = self._store_and_detect(upload, import_root, index, remaining)
+                remaining -= detected.size
                 if detected.format == "unknown":
                     unknown_files.append((index, detected))
                     continue
@@ -173,117 +166,83 @@ class LocalImagingImporter:
             for index, unknown_file in unknown_files:
                 if unknown_file.stored_path in paired_data_stored_paths:
                     continue
+                Path(unknown_file.stored_path).unlink()
                 rejected_files += 1
                 warnings.append(f"Skipped unsupported file at position {index}.")
 
             dicomdir_study_uids = self._dicomdir_referenced_study_uids(detected_files, warnings)
-            studies, file_study_uids = self._register_studies(
+            studies, file_study_uids = self._group_studies(
                 import_id,
                 detected_files,
                 warnings,
                 dicomdir_study_uids,
             )
-            self._write_manifest(import_root, import_id, detected_files, studies, file_study_uids, warnings)
+            if detected_files:
+                self._write_manifest(import_root, import_id, detected_files, studies, file_study_uids, warnings)
+            else:
+                import_root.rmdir()
+            yield LocalImagingImportResponse(
+                import_id=import_id,
+                imported_studies=studies,
+                accepted_files=len(detected_files),
+                rejected_files=rejected_files,
+                warnings=warnings,
+            )
+        except (zipfile.BadZipFile, EOFError, zlib.error) as exc:
+            shutil.rmtree(import_root, ignore_errors=True)
+            raise HTTPException(status_code=400, detail="Unreadable local archive member.") from exc
         except Exception:
             shutil.rmtree(import_root, ignore_errors=True)
             raise
-
-        return LocalImagingImportResponse(
-            import_id=import_id,
-            imported_studies=studies,
-            accepted_files=len(detected_files),
-            rejected_files=rejected_files,
-            warnings=warnings,
-        )
 
     def _store_and_detect(
         self,
         upload: LocalImagingUploadPart,
         import_root: Path,
         index: int,
+        remaining: int,
     ) -> _DetectedFile:
-        relative_path = self._safe_relative_path(upload.relative_path or upload.filename)
-        safe_name = f"{index:04d}-{self._safe_filename(Path(relative_path).name)}"
-        stored_path = import_root / safe_name
-        stored_path.write_bytes(upload.data)
+        relative_path = self._safe_relative_path(upload.relative_path)
+        file_name = PurePosixPath(relative_path).name
+        path = import_root / f"{index:04d}-{self._safe_filename(file_name)}"
+        size = 0
+        limit = min(remaining, self._settings.local_imaging_max_file_bytes)
+        with path.open("xb") as target:
+            while block := upload.stream.read(min(VOLUME_BLOCK_BYTES, limit + 1 - size)):
+                size += len(block)
+                if size > limit:
+                    raise HTTPException(status_code=413, detail="Local import exceeds the file or total size limit.")
+                target.write(block)
 
-        detected = self._detect_file(upload, relative_path, stored_path.as_posix())
-        return detected
-
-    def _detect_file(
-        self,
-        upload: LocalImagingUploadPart,
-        relative_path: str,
-        stored_path: str,
-    ) -> _DetectedFile:
-        file_name = Path(relative_path).name
-        upper_name = file_name.upper()
-        lower_name = file_name.lower()
-        extension = self._extension(lower_name)
-
-        dicom_dataset = self._read_dicom_metadata(upload.data, force=upper_name == "DICOMDIR")
-        if dicom_dataset is not None:
-            sop_class_uid = str(getattr(dicom_dataset, "SOPClassUID", ""))
-            if upper_name == "DICOMDIR" or sop_class_uid == DICOMDIR_SOP_CLASS_UID:
-                return _DetectedFile(
-                    original_name=file_name,
-                    relative_path=relative_path,
-                    stored_path=stored_path,
-                    size=len(upload.data),
-                    format="dicomdir",
+        with path.open("rb") as source:
+            header = source.read(NRRD_HEADER_BYTES)
+        detected = _DetectedFile(relative_path, path.as_posix(), size, "unknown")
+        dicomdir = file_name.upper() == "DICOMDIR"
+        if dicomdir or header[128:132] == b"DICM":
+            dataset = self._read_dicom_metadata(path, force=dicomdir and header[128:132] != b"DICM")
+            if dataset is not None:
+                if dicomdir or str(getattr(dataset, "SOPClassUID", "")) == DICOMDIR_SOP_CLASS_UID:
+                    return replace(detected, format="dicomdir")
+                return replace(
+                    detected,
+                    format="dicom",
+                    study_instance_uid=self._clean_uid(getattr(dataset, "StudyInstanceUID", None)),
+                    series_instance_uid=self._clean_uid(getattr(dataset, "SeriesInstanceUID", None)),
+                    sop_instance_uid=self._clean_uid(getattr(dataset, "SOPInstanceUID", None)),
+                    modality=self._safe_modality(getattr(dataset, "Modality", None)),
                 )
 
-            return _DetectedFile(
-                original_name=file_name,
-                relative_path=relative_path,
-                stored_path=stored_path,
-                size=len(upload.data),
-                format="dicom",
-                study_instance_uid=self._clean_uid(getattr(dicom_dataset, "StudyInstanceUID", None)),
-                series_instance_uid=self._clean_uid(getattr(dicom_dataset, "SeriesInstanceUID", None)),
-                sop_instance_uid=self._clean_uid(getattr(dicom_dataset, "SOPInstanceUID", None)),
-                modality=self._safe_modality(getattr(dicom_dataset, "Modality", None)),
-            )
-
-        if self._is_nifti(upload.data, lower_name):
-            return _DetectedFile(
-                original_name=file_name,
-                relative_path=relative_path,
-                stored_path=stored_path,
-                size=len(upload.data),
-                format="nifti",
-                modality="NIFTI",
-            )
-
-        if self._is_nrrd(upload.data, lower_name):
-            return _DetectedFile(
-                original_name=file_name,
-                relative_path=relative_path,
-                stored_path=stored_path,
-                size=len(upload.data),
-                format="nrrd",
-                modality="NRRD",
-            )
-
+        lower_name = file_name.lower()
+        if self._is_nifti(header, lower_name):
+            return replace(detected, format="nifti", modality="NIFTI")
+        if self._is_nrrd(header, lower_name):
+            return replace(detected, format="nrrd", modality="NRRD")
+        extension = self._extension(lower_name)
         if extension in COMMON_IMAGE_EXTENSIONS:
-            return _DetectedFile(
-                original_name=file_name,
-                relative_path=relative_path,
-                stored_path=stored_path,
-                size=len(upload.data),
-                format=extension,
-                modality="IMG",
-            )
+            return replace(detected, format=extension, modality="IMG")
+        return detected
 
-        return _DetectedFile(
-            original_name=file_name,
-            relative_path=relative_path,
-            stored_path=stored_path,
-            size=len(upload.data),
-            format="unknown",
-        )
-
-    def _register_studies(
+    def _group_studies(
         self,
         import_id: str,
         detected_files: list[_DetectedFile],
@@ -340,7 +299,6 @@ class LocalImagingImporter:
                 formats=formats,
                 warnings=self._study_warnings(files, warnings),
             )
-            self._repository.register_local_imported_study(summary)
             studies.append(summary)
 
         return studies, file_study_uids
@@ -349,75 +307,33 @@ class LocalImagingImporter:
         self,
         uploads: list[LocalImagingUploadPart],
         warnings: list[str],
-    ) -> list[LocalImagingUploadPart]:
-        expanded_uploads: list[LocalImagingUploadPart] = []
+    ) -> Iterable[LocalImagingUploadPart]:
         for upload in uploads:
-            if not self._is_zip_archive(upload):
-                expanded_uploads.append(upload)
+            if not upload.relative_path.lower().endswith(".zip"):
+                yield upload
                 continue
 
-            expanded_uploads.extend(self._zip_upload_parts(upload, warnings))
-
-        if len(expanded_uploads) > self._settings.local_imaging_max_files:
-            raise HTTPException(
-                status_code=413,
-                detail=f"Too many files for local import after archive expansion. Limit is {self._settings.local_imaging_max_files}.",
-            )
-        return expanded_uploads
-
-    def _zip_upload_parts(
-        self,
-        upload: LocalImagingUploadPart,
-        warnings: list[str],
-    ) -> list[LocalImagingUploadPart]:
-        archive_path = self._safe_relative_path(upload.relative_path or upload.filename)
-        archive_label = PurePosixPath(archive_path).name
-        archive_base = self._archive_member_base_path(archive_path)
-        archive_uploads: list[LocalImagingUploadPart] = []
-
-        try:
-            with zipfile.ZipFile(BytesIO(upload.data)) as archive:
-                for member in archive.infolist():
-                    if member.is_dir():
-                        continue
-
-                    member_path = self._safe_archive_member_path(member.filename)
-                    if member_path is None:
-                        warnings.append(f"Skipped unsafe member in archive {archive_label}.")
-                        continue
-                    if member.file_size > self._settings.local_imaging_max_file_bytes:
-                        raise HTTPException(
-                            status_code=413,
-                            detail="One or more archive members exceed the local import size limit.",
-                        )
-
-                    try:
-                        with archive.open(member) as member_stream:
-                            member_data = member_stream.read(self._settings.local_imaging_max_file_bytes + 1)
-                    except RuntimeError as exc:
-                        raise HTTPException(
-                            status_code=400,
-                            detail=f"Archive {archive_label} contains an encrypted or unreadable member.",
-                        ) from exc
-                    if len(member_data) > self._settings.local_imaging_max_file_bytes:
-                        raise HTTPException(
-                            status_code=413,
-                            detail="One or more archive members exceed the local import size limit.",
-                        )
-
-                    archive_uploads.append(
-                        LocalImagingUploadPart(
-                            filename=PurePosixPath(member_path).name,
-                            content_type="application/octet-stream",
-                            relative_path=f"{archive_base}/{member_path}",
-                            data=member_data,
-                        )
-                    )
-        except zipfile.BadZipFile as exc:
-            raise HTTPException(status_code=400, detail=f"Archive {archive_label} could not be read.") from exc
-
-        warnings.append(f"Expanded archive {archive_label} into {len(archive_uploads)} file(s).")
-        return archive_uploads
+            archive_path = self._safe_relative_path(upload.relative_path)
+            archive_label = PurePosixPath(archive_path).name
+            archive_base = self._archive_member_base_path(archive_path)
+            count = 0
+            try:
+                with zipfile.ZipFile(upload.stream) as archive:
+                    for member in archive.infolist():
+                        if member.is_dir():
+                            continue
+                        member_path = self._safe_archive_member_path(member.filename)
+                        if member_path is None:
+                            warnings.append(f"Skipped unsafe member in archive {archive_label}.")
+                            continue
+                        if member.file_size > self._settings.local_imaging_max_file_bytes:
+                            raise HTTPException(status_code=413, detail="Archive member exceeds the local file size limit.")
+                        with archive.open(member) as stream:
+                            yield LocalImagingUploadPart(f"{archive_base}/{member_path}", stream)
+                        count += 1
+            except (zipfile.BadZipFile, RuntimeError, EOFError, zlib.error) as exc:
+                raise HTTPException(status_code=400, detail="Encrypted or unreadable local archive.") from exc
+            warnings.append(f"Expanded archive {archive_label} into {count} file(s).")
 
     def _attach_paired_nifti_data(
         self,
@@ -513,7 +429,9 @@ class LocalImagingImporter:
             "files": file_entries,
             "warnings": warnings,
         }
-        (import_root / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        pending = import_root / "manifest.tmp"
+        pending.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        pending.replace(import_root / "manifest.json")
 
     def list_dicom_instances(
         self,
@@ -1909,15 +1827,13 @@ class LocalImagingImporter:
         )
 
     @staticmethod
-    def _read_dicom_metadata(data: bytes, *, force: bool = False):
-        if len(data) >= 132 and data[128:132] == b"DICM":
-            force = False
-        elif not force:
-            return None
-
+    def _read_dicom_metadata(path: Path, *, force: bool = False):
         try:
-            return pydicom.dcmread(BytesIO(data), stop_before_pixels=True, force=force)
-        except Exception:
+            return pydicom.dcmread(
+                path, stop_before_pixels=True, force=force,
+                specific_tags=["SOPClassUID", "StudyInstanceUID", "SeriesInstanceUID", "SOPInstanceUID", "Modality"],
+            )
+        except (OSError, ValueError, EOFError, pydicom.errors.InvalidDicomError):
             return None
 
     @staticmethod
@@ -2062,13 +1978,6 @@ class LocalImagingImporter:
         if voxel_count > 0:
             metrics.append(LocalImagingStudyFinding(label="Voxel count", value=str(voxel_count)))
         return metrics
-
-    @staticmethod
-    def _is_zip_archive(upload: LocalImagingUploadPart) -> bool:
-        lower_name = str(upload.relative_path or upload.filename or "").lower()
-        if not lower_name.endswith(".zip"):
-            return False
-        return zipfile.is_zipfile(BytesIO(upload.data))
 
     @classmethod
     def _archive_member_base_path(cls, archive_path: str) -> str:

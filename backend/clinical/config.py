@@ -107,6 +107,12 @@ class ClinicalPlatformSettings:
             os.getenv("RADSYSX_LOCAL_IMAGING_MAX_FILE_BYTES", str(1024 * 1024 * 512)),
         )
 
+        self.local_imaging_max_total_bytes = int(
+            os.getenv("RADSYSX_LOCAL_IMAGING_MAX_TOTAL_BYTES", str(1024 ** 3)),
+        )
+        if min(self.local_imaging_max_files, self.local_imaging_max_file_bytes, self.local_imaging_max_total_bytes) <= 0:
+            raise ValueError("Local imaging limits must be positive.")
+
         if self.session_cookie_samesite == "none" and not self.session_cookie_secure:
             raise RuntimeError(
                 "RADSYSX_SESSION_COOKIE_SAMESITE='none' requires "

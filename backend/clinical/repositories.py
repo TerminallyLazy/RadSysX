@@ -55,33 +55,39 @@ class ClinicalRepository:
             row = session.get(StudyModel, study_uid)
             return self._to_worklist_row(row) if row else None
 
-    def register_local_imported_study(self, imported: LocalImagingImportedStudy) -> WorklistRow:
-        with self._session_factory() as session:
-            now = utc_now()
-            model = session.get(StudyModel, imported.study_instance_uid)
-            if model is None:
-                model = StudyModel(
-                    study_instance_uid=imported.study_instance_uid,
-                    created_at=now,
-                )
-                session.add(model)
+    def register_local_imported_studies(
+        self, studies: list[LocalImagingImportedStudy], events: list[AuditEvent],
+    ) -> bool:
+        if not studies:
+            return True
+        with self._session_factory.begin() as session:
+            uids = [study.study_instance_uid for study in studies]
+            existing = {
+                row.study_instance_uid: row
+                for row in session.scalars(select(StudyModel).where(StudyModel.study_instance_uid.in_(uids)))
+            }
+            if any(row.source_of_truth != "local-import" for row in existing.values()):
+                return False
 
-            model.accession_number = imported.accession_number
-            model.patient_ref = "Patient/local-import"
-            model.modality = imported.modality
-            model.description = imported.description
-            model.status = ReportStatus.NEW.value
-            model.archive_ref = imported.archive_ref
-            model.encounter_ref = "Encounter/local-import"
-            model.prior_study_uids = []
-            model.triage_score = None
-            model.workflow_status = ReportStatus.NEW.value
-            model.review_status = ReportStatus.NEW.value
-            model.source_of_truth = "local-import"
-            model.last_updated_at = now
-            session.commit()
-            session.refresh(model)
-            return self._to_worklist_row(model)
+            now = utc_now()
+            for study in studies:
+                model = existing.get(study.study_instance_uid)
+                if model is None:
+                    model = StudyModel(
+                        study_instance_uid=study.study_instance_uid,
+                        created_at=now,
+                        patient_ref="Patient/local-import",
+                        encounter_ref="Encounter/local-import",
+                        source_of_truth="local-import",
+                    )
+                    session.add(model)
+                model.accession_number = study.accession_number
+                model.modality = study.modality
+                model.description = study.description
+                model.archive_ref = study.archive_ref
+                model.last_updated_at = now
+            session.add_all(self._audit_model(event) for event in events)
+        return True
 
     def create_launch_session(
         self,
@@ -229,28 +235,18 @@ class ClinicalRepository:
             session.refresh(model)
             return self._to_derived_result_record(model)
 
+    @staticmethod
+    def _audit_model(event: AuditEvent) -> AuditEventModel:
+        return AuditEventModel(
+            **event.model_dump(exclude={"occurred_at"}),
+            occurred_at=parse_iso_z(event.occurred_at),
+        )
+
     def add_audit_event(self, event: AuditEvent) -> None:
-        with self._session_factory() as session:
+        with self._session_factory.begin() as session:
             if event.study_instance_uid:
                 self._ensure_study(session, event.study_instance_uid)
-
-            session.add(
-                AuditEventModel(
-                    event_id=event.event_id,
-                    occurred_at=parse_iso_z(event.occurred_at),
-                    actor_user_id=event.actor_user_id,
-                    actor_role=event.actor_role,
-                    action=event.action,
-                    patient_ref=event.patient_ref,
-                    study_instance_uid=event.study_instance_uid,
-                    resource_type=event.resource_type,
-                    resource_id=event.resource_id,
-                    trace_id=event.trace_id,
-                    source_ip=event.source_ip,
-                    outcome=event.outcome,
-                )
-            )
-            session.commit()
+            session.add(self._audit_model(event))
 
     def list_audit_events(self, study_uid: str) -> list[AuditEvent]:
         with self._session_factory() as session:

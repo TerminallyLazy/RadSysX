@@ -321,6 +321,8 @@ This path is intentionally no-Docker. It is enough for seeded login, native loca
 
 When local imaging is enabled, local DICOMweb discovery, metadata, frames and bulk data require a signed session with `study.read`. The desktop bridge uses the same session cookie as the worklist. Frame retrieval supports native uncompressed pixels. Unsupported compressed layouts return HTTP 415.
 
+The backend accepts up to 750 files per local batch (`RADSYSX_LOCAL_IMAGING_MAX_FILES`). The 1 GiB total limit (`RADSYSX_LOCAL_IMAGING_MAX_TOTAL_BYTES`) applies to both uploaded files and expanded ZIP members. Failed batches are removed. A local study cannot replace an archive-backed entry with the same study UID. Reimporting a local study preserves its report status.
+
 Local NIFTI previews and NIFTI/NRRD technical analysis read bounded blocks. The per-file limit (`RADSYSX_LOCAL_IMAGING_MAX_FILE_BYTES`, 512 MiB by default) also applies to the expanded volume for gzip inputs. Incomplete or oversized data produces a preview error or an analysis warning. These small grayscale previews are for technical inspection.
 
 By default Electron starts at `/viewer/local`, so the first visible screen is OHIF's native local DICOM loader. DICOM files load directly through OHIF's `dicomlocal` data source at `/viewer/dicomlocal` without a governed launch token or clinical workspace panel. NIFTI/NRRD/image/ZIP assets remain available through the local worklist inspection and analysis path. The OHIF right sidebar includes a RadSysX AI tab with live voice, an unsent local composer, and `@` attachments referencing actual OHIF measurements and existing segmentations.

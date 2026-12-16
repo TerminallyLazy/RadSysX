@@ -17,7 +17,7 @@ from backend.clinical.local_imaging import LocalImagingImporter
 @pytest.fixture
 def importer(tmp_path):
     settings = SimpleNamespace(local_imaging_storage_dir=tmp_path, local_imaging_max_file_bytes=1 << 20)
-    return LocalImagingImporter(settings, None)
+    return LocalImagingImporter(settings)
 
 
 def nifti_bytes(*, paired=False, dims=(2, 3, 4), values=range(24)):
@@ -162,3 +162,25 @@ def test_local_dicom_never_slices_encapsulated_pixels_as_raw_frames(importer, tm
     with pytest.raises(HTTPException) as exc_info:
         importer.read_frames("1", "2", "3", [1])
     assert exc_info.value.status_code == 415
+
+
+def test_local_import_copies_in_chunks_and_discards_rejected_bytes(importer, tmp_path):
+    from io import BytesIO
+
+    class BoundedReader(BytesIO):
+        def read(self, size=-1):
+            assert 0 < size <= local_imaging.VOLUME_BLOCK_BYTES
+            return super().read(size)
+
+    importer._settings.local_imaging_max_files = 2
+    importer._settings.local_imaging_max_total_bytes = 1 << 20
+    content = nifti_bytes()[0] + bytes(3 * local_imaging.VOLUME_BLOCK_BYTES)
+    uploads = [
+        local_imaging.LocalImagingUploadPart("volume.nii", BoundedReader(content)),
+        local_imaging.LocalImagingUploadPart("reject.txt", BoundedReader(b"unknown")),
+    ]
+    with importer.stage_uploads(uploads) as result:
+        assert result.accepted_files == result.rejected_files == 1
+    folder = tmp_path / result.import_id
+    assert sorted(path.name for path in folder.iterdir()) == ["0001-volume.nii", "manifest.json"]
+    assert (folder / "0001-volume.nii").read_bytes() == content

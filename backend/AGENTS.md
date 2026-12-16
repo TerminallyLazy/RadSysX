@@ -26,6 +26,7 @@
 ## Work Guidance
 
 - FastAPI lifespan recovers interrupted sessions and evidence reviews before research-only startup. Shutdown must run even on startup failure. Keep startup errors free of exception text.
+- Pass multipart file streams to the synchronous local importer in a worker. The clinical service registers all worklist rows and corresponding audit events in one transaction. Reject attempts to replace archive-sourced studies with local uploads.
 - Use async endpoints for I/O boundaries. Offload synchronous local import, volume and DICOM reads from the event loop. Guard all local DICOMweb reads with the signed session and `study.read`. Return 404 while local imaging is disabled.
 - Keep clinical request/response schema in contracts, orchestration in services, persistence in repositories, and archive access behind adapters.
 - Avoid ad hoc `PYTHONPATH` or machine-local dependency shims; make imports and requirements reproducible.

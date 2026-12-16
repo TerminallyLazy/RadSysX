@@ -662,6 +662,73 @@ def test_local_imaging_import_supports_paired_nifti_hdr_img(
     assert "matching .hdr" in data_analysis["summary"]
 
 
+@pytest.mark.parametrize("limit, value", [
+    ("local_imaging_max_files", 1),
+    ("local_imaging_max_file_bytes", 1024),
+    ("local_imaging_max_total_bytes", 3000),
+])
+def test_local_archive_limits_apply_during_expansion(monkeypatch, tmp_path, limit, value):
+    login()
+    monkeypatch.setattr(server_module.settings, "local_imaging_enabled", True)
+    monkeypatch.setattr(server_module.settings, "local_imaging_storage_dir", str(tmp_path))
+    monkeypatch.setattr(server_module.settings, limit, value)
+    archive = make_test_zip_bytes([("a.nii", bytes(2048)), ("b.nii", bytes(2048))])
+    response = client.post("/api/local-imaging/import", files={"files": ("test.zip", archive, "application/zip")})
+    assert response.status_code == 413
+    assert not list(tmp_path.iterdir())
+
+
+def test_failed_local_batches_leave_no_files_or_partial_rows(monkeypatch, tmp_path):
+    login()
+    monkeypatch.setattr(server_module.settings, "local_imaging_enabled", True)
+    monkeypatch.setattr(server_module.settings, "local_imaging_storage_dir", str(tmp_path))
+    repository = server_module.clinical_repository
+    uid = "1.2.826.0.1.3680043.10.54321.532"
+    archive_uid = "1.2.840.113619.2.55.3.604688123.1234.1700000001.101"
+    original = repository.get_worklist_row(archive_uid)
+    files = [
+        ("files", ("local.dcm", make_test_dicom_bytes(study_uid=uid), "application/dicom")),
+        ("files", ("conflict.dcm", make_test_dicom_bytes(study_uid=archive_uid), "application/dicom")),
+    ]
+    assert client.post("/api/local-imaging/import", files=files).status_code == 409
+    assert repository.get_worklist_row(archive_uid) == original
+    assert repository.get_worklist_row(uid) is None
+    assert not list(tmp_path.iterdir())
+
+    with patch.object(repository, "_audit_model", side_effect=RuntimeError("simulated write failure")):
+        with pytest.raises(RuntimeError, match="simulated write failure"):
+            client.post("/api/local-imaging/import", files=files[:1])
+    assert not list(tmp_path.iterdir())
+    assert repository.get_worklist_row(uid) is None
+    assert repository.list_audit_events(uid) == []
+
+
+def test_repeated_local_import_preserves_report_status_and_audits_each_batch(monkeypatch, tmp_path):
+    login()
+    monkeypatch.setattr(server_module.settings, "local_imaging_enabled", True)
+    monkeypatch.setattr(server_module.settings, "local_imaging_storage_dir", str(tmp_path))
+    uid = "1.2.826.0.1.3680043.10.54321.533"
+    files = {"files": ("local.dcm", make_test_dicom_bytes(study_uid=uid), "application/dicom")}
+    assert client.post("/api/local-imaging/import", files=files).status_code == 200
+    draft = {"studyInstanceUID": uid, "status": "draft", "findingsSummary": "Synthetic", "impression": "Synthetic"}
+    assert client.post("/api/reports/draft", json=draft).status_code == 200
+    assert client.post("/api/local-imaging/import", files=files).status_code == 200
+    assert server_module.clinical_repository.get_worklist_row(uid).status == "drafted"
+    events = server_module.clinical_repository.list_audit_events(uid)
+    assert sum(event.action == "IMPORT_STUDY" for event in events) == 2
+
+
+def test_local_import_disposes_of_invalid_and_rejected_files(monkeypatch, tmp_path):
+    login()
+    monkeypatch.setattr(server_module.settings, "local_imaging_enabled", True)
+    monkeypatch.setattr(server_module.settings, "local_imaging_storage_dir", str(tmp_path))
+    url = "/api/local-imaging/import"
+    assert client.post(url, files={"files": ("bad.zip", b"invalid")}).status_code == 400
+    assert client.post(url, data={"relativePaths": "[{}]"}, files={"files": ("a", b"x")}).status_code == 400
+    assert client.post(url, files={"files": ("no.txt", b"ignored")}).json()["rejectedFiles"] == 1
+    assert not list(tmp_path.iterdir())
+
+
 def test_local_imaging_import_expands_zip_archives(
     monkeypatch,
     tmp_path,

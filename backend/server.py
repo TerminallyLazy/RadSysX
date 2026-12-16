@@ -2,6 +2,7 @@
 """FastAPI entrypoint for RadSysX."""
 
 from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
@@ -103,7 +104,6 @@ try:
         AISidebarSessionCreateRequest,
         AISidebarSessionResponse,
         AISidebarTurnResponse,
-        AuditAction,
         AuthMode,
         ClinicalPlatformConfig,
         DerivedResultStowRequest,
@@ -114,7 +114,6 @@ try:
         LocalImagingStudyAssetsResponse,
         LocalLoginRequest,
         ReportDraftRequest,
-        ResourceType,
         SessionClaims,
         SessionResponse,
     )
@@ -123,7 +122,7 @@ try:
         UploadedDicomPart,
         normalize_dicom_stow_content_type,
     )
-    from backend.clinical.local_imaging import LocalImagingImporter, LocalImagingUploadPart
+    from backend.clinical.local_imaging import LocalImagingUploadPart
     from backend.clinical.repositories import ClinicalRepository
     from backend.clinical.services import ClinicalPlatformService
     from backend.biomedparse_demo import (
@@ -143,7 +142,6 @@ except ModuleNotFoundError:
         AISidebarSessionCreateRequest,
         AISidebarSessionResponse,
         AISidebarTurnResponse,
-        AuditAction,
         AuthMode,
         ClinicalPlatformConfig,
         DerivedResultStowRequest,
@@ -154,7 +152,6 @@ except ModuleNotFoundError:
         LocalImagingStudyAssetsResponse,
         LocalLoginRequest,
         ReportDraftRequest,
-        ResourceType,
         SessionClaims,
         SessionResponse,
     )
@@ -163,7 +160,7 @@ except ModuleNotFoundError:
         UploadedDicomPart,
         normalize_dicom_stow_content_type,
     )
-    from clinical.local_imaging import LocalImagingImporter, LocalImagingUploadPart
+    from clinical.local_imaging import LocalImagingUploadPart
     from clinical.repositories import ClinicalRepository
     from clinical.services import ClinicalPlatformService
     from biomedparse_demo import (
@@ -347,7 +344,7 @@ clinical_service = ClinicalPlatformService(
     repository=clinical_repository,
     dicomweb_adapter=OrthancDICOMwebAdapter(settings),
 )
-local_imaging_importer = LocalImagingImporter(settings, clinical_repository)
+local_imaging_importer = clinical_service.local_imaging
 clinical_repository.initialize()
 
 try:
@@ -559,48 +556,26 @@ async def import_local_imaging(
     if not isinstance(decoded_relative_paths, list):
         raise HTTPException(status_code=400, detail="relativePaths must be a JSON array.")
 
-    upload_parts: list[LocalImagingUploadPart] = []
+    if any(item is not None and not isinstance(item, str) for item in decoded_relative_paths):
+        raise HTTPException(status_code=400, detail="Each relative path must be a string or null.")
+
+    upload_parts = []
+    total_bytes = 0
     try:
         for index, upload in enumerate(files):
-            data = await upload.read(settings.local_imaging_max_file_bytes + 1)
-            if len(data) > settings.local_imaging_max_file_bytes:
-                raise HTTPException(
-                    status_code=413,
-                    detail="One or more files exceed the local import size limit.",
-                )
-            upload_parts.append(
-                LocalImagingUploadPart(
-                    filename=upload.filename or f"upload-{index + 1}",
-                    content_type=upload.content_type,
-                    relative_path=(
-                        str(decoded_relative_paths[index])
-                        if index < len(decoded_relative_paths)
-                        and decoded_relative_paths[index] is not None
-                        else upload.filename
-                    ),
-                    data=data,
-                )
-            )
+            size = upload.size or 0
+            total_bytes += size
+            if size > settings.local_imaging_max_file_bytes or total_bytes > settings.local_imaging_max_total_bytes:
+                raise HTTPException(status_code=413, detail="Local import exceeds the file or total size limit.")
+            relative_path = decoded_relative_paths[index] if index < len(decoded_relative_paths) else None
+            upload_parts.append(LocalImagingUploadPart(
+                relative_path or upload.filename or f"upload-{index + 1}", upload.file,
+            ))
 
-        result = await asyncio.to_thread(local_imaging_importer.import_uploads, upload_parts)
+        return await run_in_threadpool(clinical_service.import_local_imaging, upload_parts, actor, _client_ip(http_request))
     finally:
         for upload in files:
             await upload.close()
-
-    for imported in result.imported_studies:
-        clinical_repository.add_audit_event(
-            clinical_service._build_audit_event(
-                actor_user_id=actor.username,
-                actor_role=actor.primary_role,
-                action=AuditAction.IMPORT_STUDY,
-                patient_ref="Patient/local-import",
-                study_instance_uid=imported.study_instance_uid,
-                resource_type=ResourceType.STUDY,
-                resource_id=imported.study_instance_uid,
-                source_ip=_client_ip(http_request),
-            )
-        )
-    return result
 
 
 @app.get("/api/local-imaging/studies/{study_uid}/assets")

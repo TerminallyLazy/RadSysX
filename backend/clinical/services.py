@@ -24,6 +24,7 @@ from .contracts import (
     ImagingLaunchRequest,
     ImagingLaunchResolveResponse,
     ImagingLaunchResponse,
+    LocalImagingImportResponse,
     ReportDraftRequest,
     ReportRecord,
     ReportStatus,
@@ -39,6 +40,7 @@ from .contracts import (
     utc_now,
 )
 from .dicomweb import DICOMwebAdapter, UploadedDicomPart
+from .local_imaging import LocalImagingImporter, LocalImagingUploadPart
 from .repositories import ClinicalRepository
 
 
@@ -52,6 +54,28 @@ class ClinicalPlatformService:
         self._settings = settings
         self._repository = repository
         self._dicomweb = dicomweb_adapter
+        self.local_imaging = LocalImagingImporter(settings)
+
+    def import_local_imaging(
+        self, uploads: list[LocalImagingUploadPart], actor: SessionClaims, source_ip: str,
+    ) -> LocalImagingImportResponse:
+        with self.local_imaging.stage_uploads(uploads) as result:
+            events = [
+                self._build_audit_event(
+                    actor_user_id=actor.username,
+                    actor_role=actor.primary_role,
+                    action=AuditAction.IMPORT_STUDY,
+                    patient_ref="Patient/local-import",
+                    study_instance_uid=study.study_instance_uid,
+                    resource_type=ResourceType.STUDY,
+                    resource_id=study.study_instance_uid,
+                    source_ip=source_ip,
+                )
+                for study in result.imported_studies
+            ]
+            if not self._repository.register_local_imported_studies(result.imported_studies, events):
+                raise HTTPException(status_code=409, detail="Local import cannot replace an archive study.")
+            return result
 
     async def launch_imaging(
         self,
