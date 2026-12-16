@@ -30,6 +30,7 @@ from .models import (
     DerivedResultModel,
     GovernanceDecisionModel,
     ImagingLaunchSessionModel,
+    LocalImportHistoryModel,
     ModelRegistryModel,
     ReportModel,
     StudyModel,
@@ -63,6 +64,22 @@ class ClinicalRepository:
             row = session.get(StudyModel, study_uid)
             return self._to_worklist_row(row) if row else None
 
+    def local_archive_refs(self, study_uid: str | None) -> list[tuple[str, str]]:
+        history = LocalImportHistoryModel
+        query = (
+            select(StudyModel.study_instance_uid, StudyModel.archive_ref, history.archive_ref)
+            .outerjoin(history, history.study_instance_uid == StudyModel.study_instance_uid)
+            .where(StudyModel.source_of_truth == "local-import")
+            .order_by(history.superseded_at.desc())
+        )
+        if study_uid is not None:
+            query = query.where(StudyModel.study_instance_uid == study_uid)
+        with self._session_factory() as session:
+            rows = session.execute(query).all()
+        archives = list(dict.fromkeys((uid, ref) for uid, ref, _ in rows))
+        archives.extend((uid, previous) for uid, _, previous in rows if previous)
+        return archives
+
     def register_local_imported_studies(
         self, studies: list[LocalImagingImportedStudy], events: list[AuditEvent],
     ) -> bool:
@@ -89,9 +106,16 @@ class ClinicalRepository:
                         source_of_truth="local-import",
                     )
                     session.add(model)
+                else:
+                    session.add(LocalImportHistoryModel(
+                        study_instance_uid=study.study_instance_uid,
+                        archive_ref=model.archive_ref,
+                        superseded_at=now,
+                    ))
                 model.accession_number = study.accession_number
                 model.modality = study.modality
-                model.description = study.description
+                # A batch count would misstate the size of an accumulated study.
+                model.description = study.description.partition(" (")[0] if study.study_instance_uid in existing else study.description
                 model.archive_ref = study.archive_ref
                 model.last_updated_at = now
             session.add_all(self._audit_model(event) for event in events)

@@ -341,6 +341,8 @@ This path is intentionally no-Docker. It is enough for seeded login, native loca
 
 When local imaging is enabled, local DICOMweb discovery, metadata, frames and bulk data require a signed session with `study.read`. The desktop bridge uses the same session cookie as the worklist. Frame retrieval supports native uncompressed pixels. Unsupported compressed layouts return HTTP 415.
 
+After a repeated local import, the worklist links the latest batch. Asset inspection, analysis and DICOMweb retain other registered instances and use the newest copy for repeated study, series and SOP identifiers. Prior references are recorded in an additive database table. On upgrade, the existing worklist reference is the starting point. Older folders without a database reference stay on disk and are excluded from reads. Reimport any earlier batches you still need from their original files.
+
 The backend accepts up to 750 files per local batch (`RADSYSX_LOCAL_IMAGING_MAX_FILES`). The 1 GiB total limit (`RADSYSX_LOCAL_IMAGING_MAX_TOTAL_BYTES`) applies to both uploaded files and expanded ZIP members. Failed batches are removed. A local study cannot replace an archive-backed entry with the same study UID. Reimporting a local study preserves its report status.
 
 Local NIFTI previews and NIFTI/NRRD technical analysis read bounded blocks. The per-file limit (`RADSYSX_LOCAL_IMAGING_MAX_FILE_BYTES`, 512 MiB by default) also applies to the expanded volume for gzip inputs. Incomplete or oversized data produces a preview error or an analysis warning. These small grayscale previews are for technical inspection.

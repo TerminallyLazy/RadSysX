@@ -10,10 +10,11 @@ import struct
 import zipfile
 import zlib
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from functools import lru_cache
 from io import SEEK_END, BytesIO
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Literal
@@ -23,6 +24,7 @@ import pydicom
 from fastapi import HTTPException
 from pydicom.pixels.utils import get_expected_length
 from pydicom.tag import Tag
+from pydicom.uid import RE_VALID_UID
 
 from .config import ClinicalPlatformSettings
 from .contracts import (
@@ -127,8 +129,11 @@ class LocalImagingPreview:
 
 
 class LocalImagingImporter:
-    def __init__(self, settings: ClinicalPlatformSettings) -> None:
+    def __init__(
+        self, settings: ClinicalPlatformSettings, archive_refs: Callable[[str | None], list[tuple[str, str]]],
+    ) -> None:
         self._settings = settings
+        self._archive_refs = archive_refs
 
     @contextmanager
     def stage_uploads(self, uploads: list[LocalImagingUploadPart]) -> Iterator[LocalImagingImportResponse]:
@@ -440,29 +445,26 @@ class LocalImagingImporter:
         series_instance_uid: str | None = None,
         sop_instance_uid: str | None = None,
     ) -> list[LocalDicomInstance]:
-        instances: list[LocalDicomInstance] = []
-        for manifest in self._iter_manifests():
-            for file_entry in manifest.get("files", []):
-                if file_entry.get("format") != "dicom":
+        instances = {}
+        for manifest, registered in self._iter_manifests(study_instance_uid):
+            for entry in manifest["files"]:
+                if entry.get("format") != "dicom":
                     continue
-                instance = LocalDicomInstance(
-                    study_instance_uid=str(file_entry.get("studyInstanceUID") or ""),
-                    series_instance_uid=str(file_entry.get("seriesInstanceUID") or ""),
-                    sop_instance_uid=str(file_entry.get("sopInstanceUID") or ""),
-                    stored_path=str(file_entry.get("storedPath") or ""),
-                )
-                if not all(
-                    [instance.study_instance_uid, instance.series_instance_uid, instance.sop_instance_uid]
-                ):
+                study = entry.get("studyInstanceUID")
+                series = entry.get("seriesInstanceUID")
+                sop = entry.get("sopInstanceUID")
+                if study not in registered or not series or not sop:
                     continue
-                if study_instance_uid and instance.study_instance_uid != study_instance_uid:
+                if series_instance_uid is not None and series_instance_uid != series:
                     continue
-                if series_instance_uid and instance.series_instance_uid != series_instance_uid:
+                if sop_instance_uid is not None and sop_instance_uid != sop:
                     continue
-                if sop_instance_uid and instance.sop_instance_uid != sop_instance_uid:
-                    continue
-                instances.append(instance)
-        return instances
+                key = (study, series, sop)
+                if key not in instances:
+                    instances[key] = LocalDicomInstance(*key, entry["storedPath"])
+                if study_instance_uid and series_instance_uid and sop_instance_uid:
+                    return [instances[key]]
+        return list(instances.values())
 
     def dicom_json_metadata(
         self,
@@ -485,6 +487,8 @@ class LocalImagingImporter:
                     continue
                 seen.add(key)
             metadata.append(self._dicom_json_for_instance(instance))
+        if sop_instance_uid is not None and not metadata:
+            raise HTTPException(404, "Local DICOM instance was not found.")
         return metadata
 
     def read_dicom_instance(
@@ -563,48 +567,51 @@ class LocalImagingImporter:
                 frames.append(frame)
             return frames
 
-    def study_assets(self, study_instance_uid: str) -> LocalImagingStudyAssetsResponse:
-        for manifest in self._iter_manifests():
-            study = self._find_manifest_study(manifest, study_instance_uid)
+    def _study_files(self, study_uid: str):
+        latest = None
+        files = []
+        seen = set()
+        for manifest, _ in self._iter_manifests(study_uid):
+            study = self._find_manifest_study(manifest, study_uid)
             if study is None:
                 continue
+            latest = latest or study
+            for index, entry in enumerate(manifest["files"]):
+                if not self._manifest_file_belongs_to_study(entry, study, manifest):
+                    continue
+                if entry.get("format") == "dicom" and entry.get("sopInstanceUID"):
+                    key = (entry.get("seriesInstanceUID"), entry["sopInstanceUID"])
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                files.append((manifest, index, entry))
+        if not latest:
+            raise HTTPException(404, "Local imaging study was not found.")
+        return latest, files
 
-            file_entries = [
-                (file_index, file_entry)
-                for file_index, file_entry in enumerate(manifest.get("files", []))
-                if self._manifest_file_belongs_to_study(file_entry, study, manifest)
-            ]
-            study_file_entries = [file_entry for _, file_entry in file_entries]
-            assets = [
-                self._asset_from_manifest_entry(
-                    manifest=manifest,
-                    file_entry_index=file_index,
-                    file_entry=file_entry,
-                    study_instance_uid=study_instance_uid,
-                )
-                for file_index, file_entry in file_entries
-            ]
-            findings, analysis_warnings = self._study_findings(study_file_entries)
-            warnings = [str(warning) for warning in study.get("warnings", []) if warning]
-            warnings.extend(analysis_warnings)
-            formats = [str(file_format) for file_format in study.get("formats", []) if file_format]
-            if not formats:
-                formats = sorted({asset.format for asset in assets})
-
-            return LocalImagingStudyAssetsResponse(
+    def study_assets(self, study_instance_uid: str) -> LocalImagingStudyAssetsResponse:
+        study, files = self._study_files(study_instance_uid)
+        assets = [
+            self._asset_from_manifest_entry(
+                manifest=manifest, file_entry_index=index, file_entry=entry,
                 study_instance_uid=study_instance_uid,
-                archive_ref=str(study.get("archiveRef") or f"local://unknown/studies/{study_instance_uid}"),
-                modality=str(study.get("modality") or "LOCAL"),
-                description=str(study.get("description") or "Local imaging import"),
-                file_count=int(study.get("fileCount") or len(assets)),
-                formats=formats,
-                summary=self._study_summary(formats, assets),
-                findings=findings,
-                assets=assets,
-                warnings=warnings,
             )
-
-        raise HTTPException(status_code=404, detail="Local imaging study was not found.")
+            for manifest, index, entry in files
+        ]
+        findings, warnings = self._study_findings([entry for _, _, entry in files])
+        formats = sorted({asset.format for asset in assets})
+        return LocalImagingStudyAssetsResponse(
+            study_instance_uid=study_instance_uid,
+            archive_ref=study["archiveRef"],
+            modality=study.get("modality") or "LOCAL",
+            description=self._study_description(formats, len(assets)),
+            file_count=len(assets),
+            formats=formats,
+            summary=self._study_summary(formats, assets),
+            findings=findings,
+            assets=assets,
+            warnings=[*study.get("warnings", []), *warnings],
+        )
 
     def preview_asset(
         self,
@@ -635,43 +642,28 @@ class LocalImagingImporter:
             raise HTTPException(status_code=404, detail="Local imaging asset is missing from storage.") from exc
 
     def study_analysis(self, study_instance_uid: str) -> LocalImagingStudyAnalysisResponse:
-        for manifest in self._iter_manifests():
-            study = self._find_manifest_study(manifest, study_instance_uid)
-            if study is None:
-                continue
+        study, files = self._study_files(study_instance_uid)
+        analyses = [
+            self._analysis_from_manifest_entry(manifest=manifest, file_entry_index=index, file_entry=entry)
+            for manifest, index, entry in files
+        ]
+        study_warnings = [str(warning) for warning in study.get("warnings", []) if warning]
+        warning_count = sum(len(analysis.warnings) for analysis in analyses) + len(study_warnings)
+        analyzed_count = sum(1 for analysis in analyses if analysis.metrics)
+        summary = (
+            f"Analyzed {analyzed_count} of {len(analyses)} local asset"
+            f"{'' if len(analyses) == 1 else 's'} with backend technical checks."
+        )
+        if warning_count:
+            summary = f"{summary} {warning_count} warning{'' if warning_count == 1 else 's'} returned."
 
-            file_entries = [
-                (file_index, file_entry)
-                for file_index, file_entry in enumerate(manifest.get("files", []))
-                if self._manifest_file_belongs_to_study(file_entry, study, manifest)
-            ]
-            analyses = [
-                self._analysis_from_manifest_entry(
-                    manifest=manifest,
-                    file_entry_index=file_index,
-                    file_entry=file_entry,
-                )
-                for file_index, file_entry in file_entries
-            ]
-            study_warnings = [str(warning) for warning in study.get("warnings", []) if warning]
-            warning_count = sum(len(analysis.warnings) for analysis in analyses) + len(study_warnings)
-            analyzed_count = sum(1 for analysis in analyses if analysis.metrics)
-            summary = (
-                f"Analyzed {analyzed_count} of {len(analyses)} local asset"
-                f"{'' if len(analyses) == 1 else 's'} with backend technical checks."
-            )
-            if warning_count:
-                summary = f"{summary} {warning_count} warning{'' if warning_count == 1 else 's'} returned."
-
-            return LocalImagingStudyAnalysisResponse(
-                study_instance_uid=study_instance_uid,
-                analyzed_at=datetime.now(timezone.utc).isoformat(),
-                summary=summary,
-                analyses=analyses,
-                warnings=study_warnings,
-            )
-
-        raise HTTPException(status_code=404, detail="Local imaging study was not found.")
+        return LocalImagingStudyAnalysisResponse(
+            study_instance_uid=study_instance_uid,
+            analyzed_at=datetime.now(timezone.utc).isoformat(),
+            summary=summary,
+            analyses=analyses,
+            warnings=study_warnings,
+        )
 
     def _dicomdir_referenced_study_uids(
         self,
@@ -725,15 +717,57 @@ class LocalImagingImporter:
 
         return dicomdir_study_uids
 
-    def _iter_manifests(self):
-        storage_root = Path(self._settings.local_imaging_storage_dir)
-        if not storage_root.exists():
-            return
-        for manifest_path in sorted(storage_root.glob("import-*/manifest.json")):
+    def _iter_manifests(self, study_uid: str | None = None):
+        root = Path(self._settings.local_imaging_storage_dir).resolve()
+        batches = defaultdict(set)
+        for uid, archive in self._archive_refs(study_uid):
+            match = re.fullmatch(r"local://(import-[a-f0-9-]{36})/studies/([0-9.]+)", archive)
+            if match and match[2] == uid:
+                batches[match[1]].add(uid)
+
+        for batch, uids in batches.items():
+            path = root / batch / "manifest.json"
             try:
-                yield json.loads(manifest_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                if path.resolve(strict=True) != path:
+                    continue
+                stat = path.stat()
+                manifest = self._load_manifest(path, stat.st_ino, stat.st_ctime_ns, stat.st_size)
+            except (OSError, ValueError, RuntimeError):
                 continue
+            if manifest.get("importId") != batch:
+                continue
+            registered = {
+                uid for study in manifest["studies"]
+                if isinstance(uid := study.get("studyInstanceUID"), str) and uid in uids
+                and study.get("archiveRef") == f"local://{batch}/studies/{uid}"
+            }
+            if registered:
+                yield manifest, registered
+
+    @staticmethod
+    @lru_cache(maxsize=8)
+    def _load_manifest(path: Path, inode: int, changed: int, size: int) -> dict:
+        # Keep repeated frame reads cheap. Replacement or editing invalidates the cache key.
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict) or any(
+            not isinstance(manifest.get(key), list) or not all(isinstance(item, dict) for item in manifest[key])
+            for key in ("studies", "files")
+        ):
+            raise ValueError("Invalid local imaging manifest.")
+        for entry in manifest["files"]:
+            for key in ("studyInstanceUID", "seriesInstanceUID", "sopInstanceUID"):
+                if entry.get(key) is not None and not isinstance(entry[key], str):
+                    raise ValueError("Invalid local imaging identity.")
+            for key in ("storedPath", "pairedStoredPath"):
+                stored = entry.get(key)
+                if key == "pairedStoredPath" and not stored:
+                    continue
+                if not isinstance(stored, str):
+                    raise ValueError("Missing local file location.")
+                parent = Path(stored).parent
+                if parent != path.parent and parent.resolve() != path.parent:
+                    raise ValueError("Invalid local file location.")
+        return manifest
 
     @staticmethod
     def _find_manifest_study(manifest: dict, study_instance_uid: str) -> dict | None:
@@ -835,7 +869,7 @@ class LocalImagingImporter:
             raise HTTPException(status_code=404, detail="Local imaging asset was not found.")
 
         import_id, file_index = parsed
-        for manifest in self._iter_manifests():
+        for manifest, _ in self._iter_manifests(study_instance_uid):
             if str(manifest.get("importId") or "") != import_id:
                 continue
             study = self._find_manifest_study(manifest, study_instance_uid)
@@ -1709,8 +1743,11 @@ class LocalImagingImporter:
             return None
         try:
             storage_root = Path(self._settings.local_imaging_storage_dir).resolve()
-            resolved_path = Path(raw_path).resolve()
-        except OSError:
+            path = Path(raw_path)
+            if path.is_symlink() or path.parent.is_symlink():
+                return None
+            resolved_path = path.resolve()
+        except (OSError, RuntimeError):
             return None
         if resolved_path != storage_root and storage_root not in resolved_path.parents:
             return None
@@ -1814,7 +1851,9 @@ class LocalImagingImporter:
     @staticmethod
     def _parse_asset_id(asset_id: str) -> tuple[str, int] | None:
         import_id, separator, index_text = str(asset_id or "").rpartition(".")
-        if separator != "." or not import_id.startswith("import-") or not index_text.isdigit():
+        if separator != "." or not re.fullmatch(r"import-[a-f0-9-]{36}", import_id):
+            return None
+        if not re.fullmatch(r"[0-9]{1,9}", index_text):
             return None
         return import_id, int(index_text)
 
@@ -2041,7 +2080,7 @@ class LocalImagingImporter:
         text = str(value or "").strip()
         if not text:
             return None
-        return text if re.fullmatch(r"[0-9.]+", text) else None
+        return text if len(text) <= 64 and RE_VALID_UID.fullmatch(text) else None
 
     @staticmethod
     def _safe_modality(value) -> str | None:

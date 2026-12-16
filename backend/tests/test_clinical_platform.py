@@ -1011,20 +1011,71 @@ def test_local_dicomweb_batches_frames_and_defers_bulk_values(monkeypatch, tmp_p
     assert client.get(f"{instance}/frames/1,2").status_code == 413
 
 
+def test_only_registered_batches_contribute_unique_instances_and_assets(monkeypatch, tmp_path):
+    from backend.clinical.local_imaging import LocalImagingUploadPart
+
+    login()
+    monkeypatch.setattr(server_module.settings, "local_imaging_enabled", True)
+    monkeypatch.setattr(server_module.settings, "local_imaging_storage_dir", str(tmp_path))
+    uid, series = "2.25.3100000", "2.25.3100001"
+    importer = server_module.local_imaging_importer
+    study = f"/api/local-imaging/studies/{uid}"
+    instances = f"/dicom-web/studies/{uid}/series/{series}/instances"
+
+    def image(index):
+        return make_test_dicom_bytes(study_uid=uid, series_uid=series, sop_uid=f"2.25.3101{index}")
+
+    def upload(label, *indexes):
+        files = [("files", (f"{label}-{i}.dcm", image(i), "application/dicom")) for i in indexes]
+        response = client.post("/api/local-imaging/import", files=files)
+        assert response.status_code == 200
+        return response.json()["importedStudies"][0]["archiveRef"]
+
+    first = upload("original", 1, 2)
+    latest = upload("additional", 2, 3)
+    repository = server_module.clinical_repository
+    assert repository.local_archive_refs(uid) == [(uid, latest), (uid, first)]
+    with importer.stage_uploads([LocalImagingUploadPart("pending.dcm", BytesIO(image(4)))]):
+        assert client.get(f"{instances}/2.25.31014").status_code == 404
+        assert client.get(f"{instances}/2.25.31014/metadata").status_code == 404
+        result = client.get(instances).json()
+        assert sorted(row["00080018"]["Value"][0] for row in result) == ["2.25.31011", "2.25.31012", "2.25.31013"]
+        assets = client.get(study + "/assets").json()
+        assert assets["archiveRef"] == latest and assets["fileCount"] == 3
+        assert sorted(row["relativePath"] for row in assets["assets"]) == [
+            "additional-2.dcm", "additional-3.dcm", "original-1.dcm",
+        ]
+        analysis = client.get(study + "/analysis").json()
+        assert {a["assetId"] for a in analysis["analyses"]} == {a["assetId"] for a in assets["assets"]}
+        assert client.get(f"{instances}/2.25.31011/frames/1").status_code == 200
+        assert client.get(f"{instances}/2.25.31012").status_code == 200
+
+    with patch.object(repository, "_audit_model", side_effect=RuntimeError("simulated write failure")):
+        with pytest.raises(RuntimeError, match="simulated write failure"):
+            upload("failed", 5)
+    assert repository.local_archive_refs(uid) == [(uid, latest), (uid, first)]
+    assert client.get(f"{instances}/2.25.31015").status_code == 404
+
+
 def test_local_dicomweb_refuses_out_of_store_manifest_paths(monkeypatch, tmp_path) -> None:
     login()
     root = tmp_path / "store"
-    folder = root / "import-example"
-    folder.mkdir(parents=True)
-    outside = tmp_path / "outside.dcm"
-    outside.write_bytes(make_test_dicom_bytes())
-    (folder / "manifest.json").write_text(json.dumps({"files": [{
-        "format": "dicom", "studyInstanceUID": "1", "seriesInstanceUID": "2",
-        "sopInstanceUID": "3", "storedPath": str(outside),
-    }]}))
     monkeypatch.setattr(server_module.settings, "local_imaging_enabled", True)
     monkeypatch.setattr(server_module.settings, "local_imaging_storage_dir", str(root))
-    path = "/dicom-web/studies/1/series/2/instances/3"
+    data = make_test_dicom_bytes(study_uid="2.25.51", series_uid="2.25.52", sop_uid="2.25.53")
+    response = client.post("/api/local-imaging/import", files={"files": ("test.dcm", data, "application/dicom")})
+    assert response.status_code == 200
+    path = "/dicom-web/studies/2.25.51/series/2.25.52/instances/2.25.53"
+    with patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text) as reads:
+        assert client.get(path).status_code == 200
+        assert client.get(path + "/frames/1").status_code == 200
+        assert reads.call_count == 1
+    manifest_path = root / response.json()["importId"] / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    outside = tmp_path / "outside.dcm"
+    outside.write_bytes(data)
+    manifest["files"][0]["storedPath"] = str(outside)
+    manifest_path.write_text(json.dumps(manifest))
     for suffix in ["", "/metadata", "/frames/1", "/bulkdata/7FE00010"]:
         response = client.get(path + suffix)
         assert response.status_code == 404

@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm.exc import StaleDataError
 
 from .config import ClinicalPlatformSettings
@@ -59,7 +59,7 @@ class ClinicalPlatformService:
         self._settings = settings
         self._repository = repository
         self._dicomweb = dicomweb_adapter
-        self.local_imaging = LocalImagingImporter(settings)
+        self.local_imaging = LocalImagingImporter(settings, repository.local_archive_refs)
 
     def import_local_imaging(
         self, uploads: list[LocalImagingUploadPart], actor: SessionClaims, source_ip: str,
@@ -78,7 +78,11 @@ class ClinicalPlatformService:
                 )
                 for study in result.imported_studies
             ]
-            if not self._repository.register_local_imported_studies(result.imported_studies, events):
+            try:
+                registered = self._repository.register_local_imported_studies(result.imported_studies, events)
+            except IntegrityError:
+                raise HTTPException(409, "Study registration changed. Refresh the worklist before retrying.") from None
+            if not registered:
                 raise HTTPException(status_code=409, detail="Local import cannot replace an archive study.")
             return result
 

@@ -576,7 +576,8 @@ async def import_local_imaging(
             ))
 
         return await run_in_threadpool(
-        clinical_service.import_local_imaging, upload_parts, actor, _client_ip(http_request))
+            clinical_service.import_local_imaging, upload_parts, actor, _client_ip(http_request),
+        )
     finally:
         for upload in files:
             await upload.close()

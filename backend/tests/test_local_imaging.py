@@ -17,7 +17,7 @@ from backend.clinical.local_imaging import LocalImagingImporter
 @pytest.fixture
 def importer(tmp_path):
     settings = SimpleNamespace(local_imaging_storage_dir=tmp_path, local_imaging_max_file_bytes=1 << 20)
-    return LocalImagingImporter(settings)
+    return LocalImagingImporter(settings, lambda _: [])
 
 
 def nifti_bytes(*, paired=False, dims=(2, 3, 4), values=range(24)):

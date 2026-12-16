@@ -137,6 +137,16 @@ class StudyModel(Base):
     )
 
 
+class LocalImportHistoryModel(Base):
+    """Previous registered batches that may contain other instances of a study."""
+
+    __tablename__ = "clinical_local_import_history"
+
+    archive_ref: Mapped[str] = mapped_column(String(255), primary_key=True)
+    study_instance_uid: Mapped[str] = mapped_column(ForeignKey("clinical_studies.study_instance_uid"), index=True)
+    superseded_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+
 class ReportModel(Base):
     __tablename__ = "clinical_reports"
 
