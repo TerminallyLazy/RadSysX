@@ -1010,7 +1010,7 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       preload: preloadPath,
-      sandbox: false,
+      sandbox: true,
       ...(hiddenSmoke ? { offscreen: true, backgroundThrottling: false } : {}),
     },
   });

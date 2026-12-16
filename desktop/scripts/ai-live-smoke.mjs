@@ -76,7 +76,7 @@ async function run() {
     RADSYSX_AI_ENABLED: "true", RADSYSX_DESKTOP_START_PATH: "/viewer/local",
   };
   const logs = [];
-  child = spawn(binary, ["--no-sandbox", `--remote-debugging-port=${debugPort}`,
+  child = spawn(binary, [`--remote-debugging-port=${debugPort}`,
     `--user-data-dir=${path.join(temporary, "profile")}`, "--use-fake-device-for-media-stream", desktopRoot],
   { cwd: root, env, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
   child.on("error", error => logs.push(error.message));

@@ -6,7 +6,7 @@
   "main": "src/main.mjs",
   "scripts": {
     "bootstrap": "node ./scripts/bootstrap.mjs",
-    "dev": "electron --no-sandbox .",
+    "dev": "electron .",
     "dev:frontend": "node ./scripts/dev-frontend.mjs",
     "doctor": "node ./scripts/doctor.mjs",
     "test:live": "node --test",

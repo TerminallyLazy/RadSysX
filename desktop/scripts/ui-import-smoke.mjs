@@ -375,7 +375,7 @@ async function startDesktopRuntime() {
   return new Promise((resolve, reject) => {
     desktopProcess = spawn(
       electronCommand(),
-      ["--no-sandbox", `--remote-debugging-port=${debugPort}`, `--user-data-dir=${path.join(tmpRoot, "profile")}`,
+      [`--remote-debugging-port=${debugPort}`, `--user-data-dir=${path.join(tmpRoot, "profile")}`,
         ...(aiViewerSmoke || audioPlaybackSmoke || visionSmoke || realOpenAiAcceptance ? ["--use-fake-device-for-media-stream"] : []), desktopRoot],
       {
         cwd: workspaceRoot,
@@ -802,6 +802,11 @@ async function waitForStandaloneLocalViewer(cdp, publicBaseUrl) {
     30000,
   );
 
+  const isolated = await evaluateInRenderer(cdp, `
+    typeof window.radsysxDesktop?.importLocalImaging === "function" &&
+    typeof window.require === "undefined" && !window.process?.versions?.node
+  `, 5000);
+  if (!isolated) throw new Error("Desktop bridge or renderer isolation check failed.");
   if (localViewerState.localQueryPresent) {
     throw new Error(`Local query was not stripped from the visible viewer URL: ${localViewerState.href}`);
   }

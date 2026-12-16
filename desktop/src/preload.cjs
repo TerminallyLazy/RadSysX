@@ -1,5 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
+if (!process.sandboxed) throw new Error("The RadSysX desktop bridge requires a sandboxed renderer.");
+
 const captureArguments = (options = {}) => ({
   sessionId: options.sessionId,
   contextVersion: options.contextVersion,

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import vm from "node:vm";
 import { frontendBuildFingerprint } from "../src/frontend-build.mjs";
 import { viewerRuntimeFingerprint } from "../../viewer/scripts/viewer-inputs.mjs";
 import { venvPython } from "../src/python.mjs";
@@ -14,6 +15,12 @@ function temporaryDirectory(t) {
   t.after(() => fs.rmSync(root, { force: true, recursive: true }));
   return root;
 }
+
+test("an unsandboxed preload never publishes desktop IPC", () => {
+  const script = fs.readFileSync(new URL("../src/preload.cjs", import.meta.url), "utf8");
+  const require = () => ({ contextBridge: { exposeInMainWorld: () => assert.fail("published IPC") } });
+  assert.throws(() => vm.runInNewContext(script, { require, process: { versions: {} } }), /sandboxed renderer/);
+});
 
 test("preflight and launch consistently resolve virtual environments relative to the repo", t => {
   const root = temporaryDirectory(t);

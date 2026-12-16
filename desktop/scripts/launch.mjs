@@ -64,7 +64,7 @@ function runBootstrapCheck(options = {}) {
 
 async function launchElectron() {
   const electronBinary = resolveElectronBinary();
-  const args = ["--no-sandbox"];
+  const args = [];
   const directory = smoke ? fs.mkdtempSync(path.join(os.tmpdir(), "radsysx-startup-")) : null;
   try {
     const env = directory ? smokeEnvironment(directory) : process.env;

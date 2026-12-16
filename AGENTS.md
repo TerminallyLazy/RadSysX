@@ -79,6 +79,7 @@ Last updated: 2026-12-16
 - Only `research` may expose experimental upload/analyze flows and legacy FastAPI chat, streaming, MCP and FHIR tools. Both server and browser helpers reject invalid explicit modes. The API does not serve the frontend source tree.
 - `pilot` and `clinical` must use the clinical FastAPI surface and worklist/viewer flow.
 - Do not send DICOM bytes directly from the browser to third-party AI services in `pilot` or `clinical`.
+- Keep the Electron renderer sandboxed with context isolation and no page-level Node integration. Use the narrow preload bridge for native actions.
 - The Electron desktop fast path defaults to `pilot` with local development secrets and seeded local auth; override via env only when intentionally validating another mode.
 
 ## Clinical Workflow Contract

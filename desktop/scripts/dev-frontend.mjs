@@ -8,7 +8,7 @@ const electronBinary = require("electron");
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopRoot = path.resolve(scriptDir, "..");
 
-const child = spawn(electronBinary, ["--no-sandbox", "."], {
+const child = spawn(electronBinary, ["."], {
   cwd: desktopRoot,
   env: {
     ...process.env,

@@ -305,6 +305,8 @@ The FHIR/SMART data-source slice is pinned in `viewer/vendor/ohif-fhir-viewer/UP
 
 ### Run the desktop app fast path
 
+Run Electron as a regular desktop user with Chromium sandbox support. Native file selection and capture use an isolated preload bridge.
+
 On a fresh clone, the shortest local path is:
 
 ```bash

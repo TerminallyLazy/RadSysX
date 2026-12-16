@@ -18,6 +18,8 @@ The desktop launcher first checks the local bootstrap, runs `npm run desktop:boo
 
 After upgrading an older checkout, run `npm ci` at the root and verify `npm ls --all`. Keep npm peer resolution enabled for the imaging stack.
 
+Run the app from a regular graphical user session with Chromium sandbox support. The renderer cannot use Node directly. Native file selection and capture go through the sandboxed preload bridge.
+
 The desktop runtime, doctor, bootstrap, and smoke helpers use the platform-correct venv Python path (`.venv/bin/python` on Unix-like hosts, `.venv/Scripts/python.exe` on Windows). Set `RADSYSX_DESKTOP_PYTHON=/path/to/venv/bin/python` for an existing Python 3.12 virtual environment. A base interpreter can create a missing `.venv`. The installer only changes a virtual environment.
 
 For local import, the backend enforces `RADSYSX_LOCAL_IMAGING_MAX_FILES` (750), `RADSYSX_LOCAL_IMAGING_MAX_FILE_BYTES` (512 MiB) and `RADSYSX_LOCAL_IMAGING_MAX_TOTAL_BYTES` (1 GiB), including ZIP expansion. The native picker separately limits selections to 500 files and 1 GiB. If raising picker limits, review both sets of limits and available private storage.
