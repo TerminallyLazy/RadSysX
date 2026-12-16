@@ -15,7 +15,7 @@ diagnoses, and treatment options using clinical databases and patient data.
 ## Workflow
 
 1. **Identify the clinical question**: diagnosis, differential, treatment, or emergency management.
-2. **Query WikEM**: Use `Search_wikem_for_condition` for condition-specific management guidelines.
+2. Use `Search_wikem_for_condition` with public terms only. Cite the linked reference extract, explain its limitations and verify material claims with primary sources.
 3. **Access patient data** (when available): Use FHIR tools for demographics, medications, and clinical records.
 4. **Build differential diagnosis**: Consider presenting symptoms, risk factors, and test results.
 5. **Provide clinical assessment**: Structured recommendation with reasoning.
@@ -28,7 +28,7 @@ Summarize key findings, supporting and conflicting evidence, uncertainty and lim
 
 | Tool | Purpose | Input |
 |------|---------|-------|
-| `Search_wikem_for_condition` | Emergency medicine guidelines | Condition name |
+| `Search_wikem_for_condition` | Linked reference extract | Condition name |
 | `get_patient_demographics` (FHIR) | Patient info | Patient ID |
 | `get_medication_list` (FHIR) | Current medications | Patient ID |
 | `search_fhir_resources` (FHIR) | Clinical records | `ResourceType?param=value` |

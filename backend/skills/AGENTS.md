@@ -14,6 +14,8 @@
 - Do not use skill prompts to weaken root safety, PHI, or clinical separation rules.
 - Keep prompts concise and aligned with the tools that actually exist in `backend/tools` and `backend/mcp`.
 
+- Send only public research terms to external sources. Distinguish openFDA label matches from recommendations, WikEM extracts from verified guidance, and PMC full-text access from PubMed abstracts. Preserve provenance and unavailable results.
+
 ## Work Guidance
 
 - Update a skill when changing the durable capability, expected inputs, output shape, or tool assumptions for that agent role.

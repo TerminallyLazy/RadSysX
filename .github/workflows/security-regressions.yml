@@ -28,8 +28,8 @@ jobs:
         run: |
           uv pip compile --python 3.12 backend/requirements.txt -o /tmp/radsysx-research.txt
           pip-audit -r /tmp/radsysx-research.txt --no-deps --disable-pip
-      - name: Exercise the research graph and FHIR tools with synthetic data
-        run: uv run --isolated --no-project --python 3.12 --with-requirements /tmp/radsysx-research.txt python -m pytest backend/tests/research_runtime.py backend/tests/test_fhir_mcp.py -q
+      - name: Exercise research agents and reference tools with synthetic data
+        run: uv run --isolated --no-project --python 3.12 --with-requirements /tmp/radsysx-research.txt python -m pytest backend/tests/research_runtime.py backend/tests/test_fhir_mcp.py backend/tests/research_tools.py -q
       - run: pip-audit -r backend/requirements-ai.txt
 
   browser:

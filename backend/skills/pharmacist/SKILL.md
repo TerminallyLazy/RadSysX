@@ -17,7 +17,7 @@ medication information, drug interactions, and treatment recommendations.
 1. **Identify the request type**: drug lookup, interaction check, condition-based search, or general pharmaceutical guidance.
 2. **Query appropriate tools**:
    - `Retrieve_drug_use_cases_from_OpenFDA_API` — look up indications and usage for a named drug
-   - `Search_drugs_for_a_given_condition_using_OpenFDA_API` — find drugs indicated for a condition
+   - `Search_drugs_for_a_given_condition_using_OpenFDA_API` — find labels mentioning a condition and review the linked indications
    - `get_medication_list` (FHIR) — retrieve a patient's current medications when patient context is available
    - `search_fhir_resources` (FHIR) — query FHIR medication resources (format: `MedicationRequest?patient=ID`)
 3. **Cross-reference interactions**: When multiple drugs are involved, check for known interactions and contraindications.
@@ -48,6 +48,8 @@ Input: "patient-id-123"
 ```
 
 ## Important Guidelines
+
+- Send only public terms to openFDA. Never include patient identifiers or FHIR payloads. Cite the original label and explain the limits of a text match.
 
 - Always mention common side effects and contraindications
 - Flag potential drug-drug interactions when multiple medications are discussed

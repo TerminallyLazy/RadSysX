@@ -140,7 +140,9 @@ The research surface still includes a LangGraph/deepagents-style multi-agent sta
 
 Use `OPENAI_API_KEY` only in the research backend environment. The optional supervisor keeps scratch files in per-run memory and reads the packaged skills through a read-only mount. Both package and direct-script entry points use the same graph. `POST /stream` accepts a JSON query and optional boolean `mcp_enabled`. This override applies only to that stream. Responses are server-sent JSON events with `chunk` and `agent` fields followed by `[DONE]`. Use `POST /mcp/toggle` to change the research default.
 
-Run `.venv-research/bin/python -m pytest backend/tests/research_runtime.py backend/tests/test_fhir_mcp.py -q` to test the research graph and FHIR tools with synthetic models and a loopback service.
+Run `.venv-research/bin/python -m pytest backend/tests/research_runtime.py backend/tests/test_fhir_mcp.py backend/tests/research_tools.py -q` to test the research graph, reference tools and FHIR transports with synthetic responses and a loopback service.
+
+The research supervisor uses public search terms with NCBI, openFDA and WikEM. Keep patient details out of those queries. PubMed abstracts match the PMID of each article. Only canonical PubMed and PMC links are accepted for article lookup. Full text depends on availability through the [PMC OAI service](https://pmc.ncbi.nlm.nih.gov/tools/oai/). A drug label match requires independent review of the linked source.
 
 ### Chat and MCP
 

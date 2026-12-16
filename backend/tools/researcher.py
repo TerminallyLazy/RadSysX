@@ -1,210 +1,153 @@
-import requests
-from bs4 import BeautifulSoup
-from pprint import pprint
+"""Public literature tools for the research supervisor."""
+import re
+
 from langchain.tools import tool
+from lxml import etree
+
+from .public_sources import read, read_json
+
+EUTILS = "eutils.ncbi.nlm.nih.gov"
+BASE = "/entrez/eutils/"
+PUBMED = re.compile(r"https://(?:pubmed\.ncbi\.nlm\.nih\.gov|www\.ncbi\.nlm\.nih\.gov/pubmed)/([0-9]{1,12})/?")
+PMC = re.compile(r"https://(?:pmc\.ncbi\.nlm\.nih\.gov|www\.ncbi\.nlm\.nih\.gov/pmc)/articles/PMC([0-9]{1,12})/?")
+SOURCE_ERRORS = (ValueError, KeyError, TypeError, AttributeError, etree.XMLSyntaxError)
+
+
+def _xml(payload):
+    return etree.fromstring(payload, parser=etree.XMLParser(resolve_entities=False, no_network=True))
+
+
+def _text(node):
+    return "".join(node.itertext()).strip() if node is not None else ""
+
+
+def _pmids(query, retmax):
+    if not 1 <= retmax <= 100:
+        raise ValueError
+    if isinstance(query, list):
+        ids = query
+    else:
+        if not 1 <= len(query.strip()) <= 1000:
+            raise ValueError
+        data = read_json(EUTILS, BASE + "esearch.fcgi", {
+            "db": "pubmed", "term": query, "retmax": retmax, "retmode": "json", "tool": "radsysx",
+        })
+        ids = data["esearchresult"]["idlist"]
+    if not isinstance(ids, list) or len(ids) > 100 or any(not re.fullmatch(r"[0-9]{1,12}", str(i)) for i in ids):
+        raise ValueError
+    return list(dict.fromkeys(str(i) for i in ids))
+
+
+def _summaries(ids):
+    data = read_json(EUTILS, BASE + "esummary.fcgi", {
+        "db": "pubmed", "id": ",".join(ids), "retmode": "json", "tool": "radsysx",
+    })
+    result = data["result"]
+    if not isinstance(result, dict) or set(result) - {"uids", *ids}:
+        raise ValueError
+    for pmid in ids:
+        item = result.get(pmid)
+        if item is not None and "error" not in item:
+            if str(item.get("uid", pmid)) != pmid:
+                raise ValueError
+            item["pubmed_url"] = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
+    return data
+
 
 @tool("Search_PubMed_and_return_PMIDs")
-def search_pubmed(query, retmax=20):
-    """
-    Description: Search PubMed for the given query and return a list of PMIDs.
-    -Input: Query (str)
-    -Output: PMIDs (list)
-    """
+def search_pubmed(query: str, retmax: int = 20) -> list[str] | dict:
+    """Search PubMed for up to 100 PMIDs. An empty list means no matches."""
     try:
-        esearch_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
-        params = {
-            "db": "pubmed",
-            "term": query,
-            "retmax": retmax,
-            "retmode": "json"
-        }
-        response = requests.get(esearch_url, params=params)
-        response.raise_for_status()  # Raise an error for bad responses
-        data = response.json()
-        return data["esearchresult"]["idlist"]
-    except Exception as e:
-        print(f"Error in search_pubmed: {str(e)}")
-        return []
+        return _pmids(query, retmax)
+    except SOURCE_ERRORS:
+        return {"error": "PubMed search unavailable or invalid."}
+
 
 @tool("Retrieve_details_for_PMIDs_with_ESummary")
-def fetch_pubmed_details(query, retmax=20):
-    """
-    Description: Retrieve details for a list of PMIDs using the ESummary endpoint.
-    - Input: query (str or list) - Either a search query or a list of PMIDs
-    - Output: Summary data for PubMed articles
-    """
-    # Handle different input formats
-    # If query is a list, assume it's a list of PMIDs
-    if isinstance(query, list):
-        pmids = query
-    # If query is a string, assume it's a search query
-    elif isinstance(query, str):
-        # Use invoke instead of direct call
-        try:
-            pmids = search_pubmed.invoke({"query": query, "retmax": retmax})
-        except Exception:
-            pmids = []
-    else:
-        return {"result": {"uids": []}, "error": "Invalid query format. Expected string or list."}
-    
-    if not pmids:
-        return {"result": {"uids": []}}
-
-    esummary_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
-    params = {
-        "db": "pubmed",
-        "id": ",".join(pmids),
-        "retmode": "json"
-    }
-    
+def fetch_pubmed_details(query: str | list[str | int], retmax: int = 20) -> dict:
+    """Fetch PubMed summaries and abstracts for a query or a list of up to 100 PMIDs."""
     try:
-        response = requests.get(esummary_url, params=params)
-        response.raise_for_status()
-        summary_data = response.json()
+        ids = _pmids(query, retmax)
+        if not ids:
+            return {"result": {"uids": []}}
+        data = _summaries(ids)
+        xml = _xml(read(EUTILS, BASE + "efetch.fcgi", {
+            "db": "pubmed", "id": ",".join(ids), "retmode": "xml", "tool": "radsysx",
+        }))
+        abstracts = {}
+        for citation in xml.findall("./PubmedArticle/MedlineCitation"):
+            pmid = citation.findtext("PMID")
+            if pmid in ids:
+                parts = citation.findall("./Article/Abstract/AbstractText")
+                abstracts[pmid] = "\n".join(filter(None, map(_text, parts)))
+        for pmid in ids:
+            item = data["result"].get(pmid)
+            if item and "error" not in item:
+                item["abstract"] = abstracts.get(pmid) or "No abstract available"
+        return data
+    except SOURCE_ERRORS:
+        return {"error": "PubMed details unavailable or invalid.", "result": {"uids": []}}
 
-        # Add direct PubMed URLs to each article
-        for pmid in pmids:
-            if pmid in summary_data["result"]:
-                # Add direct PubMed URL
-                summary_data["result"][pmid]["pubmed_url"] = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
 
-        efetch_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
-        params = {
-            "db": "pubmed",
-            "id": ",".join(pmids),
-            "retmode": "xml"
-        }
-        response = requests.get(efetch_url, params=params)
-        response.raise_for_status()
-        
-        # Use XML parser for proper XML parsing
-        fetch_data = BeautifulSoup(response.text, features="xml")
+def _identifiers(url):
+    match = PUBMED.fullmatch(url)
+    if not match:
+        raise ValueError
+    pmid = match[1]
+    record = _summaries([pmid])["result"][pmid]
+    ids = {row["idtype"]: row["value"] for row in record["articleids"]}
+    pmcid, doi = ids.get("pmc", ""), ids.get("doi", "")
+    return {
+        "PMID": pmid,
+        "PMCID": pmcid if re.fullmatch(r"PMC[0-9]{1,12}", pmcid) else None,
+        "DOI": f"https://doi.org/{doi}" if re.fullmatch(r"10\.[0-9]+/\S+", doi) else None,
+    }
 
-        for pmid in pmids:
-            abstract = fetch_data.find('AbstractText', {'Label': pmid})
-            if abstract:
-                summary_data["result"][pmid]["abstract"] = abstract.get_text(strip=True)
-            else:
-                summary_data["result"][pmid]["abstract"] = "No abstract available"
-
-        return summary_data
-    except Exception as e:
-        return {"error": f"Error fetching PubMed details: {str(e)}", "result": {"uids": []}}
 
 @tool("Return_pubmed_identifiers")
-def get_pubmed_identifiers(url):
-    """
-     Description: Returns pubmed identifier
-    - Input: url (str)
-    - Output: Identifiers (list)
-    """
-    response = requests.get(url)
-    if response.status_code == 200:
-        soup = BeautifulSoup(response.text, 'html.parser')
-        identifiers = {}
-
-        # PMID
-        pmid_tag = soup.select_one(
-            "ul#full-view-identifiers li span.identifier.pubmed strong.current-id")
-        if (pmid_tag):
-            identifiers['PMID'] = pmid_tag.get_text(strip=True)
-        else:
-            identifiers['PMID'] = None
-
-        # PMCID
-        pmcid_tag = soup.select_one(
-            "ul#full-view-identifiers li span.identifier.pmc a.id-link")
-        if (pmcid_tag):
-            identifiers['PMCID'] = pmcid_tag.get_text(strip=True)
-        else:
-            identifiers['PMCID'] = None
-
-        # DOI
-        doi_tag = soup.select_one(
-            "ul#full-view-identifiers li span.identifier.doi a.id-link")
-        if (doi_tag):
-            identifiers['DOI'] = doi_tag.get("href")
-        else:
-            identifiers['DOI'] = None
-
-        return identifiers
-    else:
-        raise Exception(
-            f"Error retrieving the page: HTTP {response.status_code}")
+def get_pubmed_identifiers(url: str) -> dict:
+    """Resolve a canonical PubMed article URL to its PMID, PMCID and DOI link."""
+    try:
+        return _identifiers(url)
+    except SOURCE_ERRORS:
+        return {"error": "PubMed identifiers unavailable or invalid article URL."}
 
 
 @tool("Return_pmc_link")
-def get_pmc_link(url):
-    """
-    Description: Returns the pmc link
-    """
-    identifiers = get_pubmed_identifiers.invoke({"url": url})
-    pmcid = identifiers.get('PMCID')
-    if pmcid:
-        pmc_url = f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/"
-        return pmc_url
-    else:
-        return None
+def get_pmc_link(url: str) -> str | None:
+    """Return the PMC link associated with a canonical PubMed article URL, if present."""
+    try:
+        pmcid = _identifiers(url)["PMCID"]
+        return f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/" if pmcid else None
+    except SOURCE_ERRORS:
+        return "PMC lookup unavailable or invalid PubMed article URL."
+
 
 @tool("Return_article_text")
-def retrieve_article_text(pmc_url):
-    """
-    Description: retrieves article text
-    """
-    headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.3'}
-    response = requests.get(pmc_url, headers=headers)
-    if response.status_code == 200:
-        soup = BeautifulSoup(response.text, 'html.parser')
-        h2_tags = soup.find_all(['h2', 'h3'])
-        h2_h3_p_texts = []
-        exclude_texts = ["Supplementary material", "Acknowledgments",
-                         "Associated Data", "Competing interests", "CRediT author statement"]
-        for tag in h2_tags:
-            tag_text = tag.get_text(strip=True)
-            if any(exclude_text in tag_text for exclude_text in exclude_texts):
-                continue
-            p_tags = []
-            for sibling in tag.find_next_siblings():
-                if sibling.name in ['h2', 'h3']:
-                    break
-                if sibling.name == 'p':
-                    p_tags.append(sibling.get_text(strip=True))
-            if p_tags:
-                h2_h3_p_texts.append(
-                    {'tag': tag.name, 'text': tag_text, 'p_tags': p_tags})
-        return h2_h3_p_texts
-    else:
-        raise Exception(
-            f"Error retrieving the page: HTTP {response.status_code}")
-
-
-#url = "https://pubmed.ncbi.nlm.nih.gov/36462630/"
-# pmc_link = get_pmc_link(url)
-# if pmc_link:
-#     h2_h3_p_texts = retrieve_article_text(pmc_link)
-#     pprint(h2_h3_p_texts)
-# else:
-#     print("PMCID not found")
-
-
-# # Example query to search PubMed
-# query = "COVID-19"
-
-# # Search PubMed and fetch details
-# pubmed_details = fetch_pubmed_details(query)
-# pprint(pubmed_details)
-
-# # Example PubMed article URL
-# url = "https://pubmed.ncbi.nlm.nih.gov/36462630/"
-
-# # Get PMC link from PubMed URL
-# pmc_link = get_pmc_link(url)
-# print(f"PMC Link: {pmc_link}")
-
-# # Retrieve article text from PMC link
-# if pmc_link:
-#     article_text = retrieve_article_text(pmc_link)
-#     pprint(article_text)
-# else:
-#     print("PMCID not found")
+def retrieve_article_text(pmc_url: str) -> list[dict] | dict:
+    """Read article sections when the PMC OAI service makes full text available."""
+    match = PMC.fullmatch(pmc_url)
+    if not match:
+        return {"error": "Expected a canonical PMC article URL."}
+    identifier = f"oai:pubmedcentral.nih.gov:{match[1]}"
+    try:
+        xml = _xml(read("pmc.ncbi.nlm.nih.gov", "/api/oai/v1/mh/", {
+            "verb": "GetRecord", "identifier": identifier, "metadataPrefix": "pmc",
+        }))
+        record = xml.find("./{*}GetRecord/{*}record")
+        if record is None or record.findtext("./{*}header/{*}identifier") != identifier:
+            raise ValueError
+        body = record.find("./{*}metadata/{*}article/{*}body")
+        if body is None:
+            raise ValueError
+        sections = []
+        for section in body.iter("{*}sec"):
+            paragraphs = list(filter(None, map(_text, section.findall("./{*}p"))))
+            if paragraphs:
+                sections.append({
+                    "tag": "h2" if section.getparent() is body else "h3",
+                    "text": _text(section.find("./{*}title")), "p_tags": paragraphs,
+                })
+        return sections or {"error": "No section text in the PMC record."}
+    except SOURCE_ERRORS:
+        return {"error": "Full text unavailable through the PMC OAI service."}
