@@ -88,12 +88,12 @@ function writeAppConfig() {
       "@ohif/extension-cornerstone-dicom-seg",
       "@ohif/extension-dicom-pdf",
       "@ohif/extension-dicom-video",
-      window.__RADSYSX_FHIR_EXTENSION__,
+      ...(window.__RADSYSX_FHIR_VIEWER__ ? [window.__RADSYSX_FHIR_EXTENSION__] : []),
       window.__RADSYSX_OHIF_EXTENSION__,
     ],
     modes: [
       window.__RADSYSX_OHIF_MODE__,
-      window.__RADSYSX_FHIR_MODE__,
+      ...(window.__RADSYSX_FHIR_VIEWER__ ? [window.__RADSYSX_FHIR_MODE__] : []),
     ],
     customizationService: {},
     whiteLabeling: {
@@ -161,11 +161,11 @@ function writeAppConfig() {
           singlepart: "bulkdata,video",
         },
       },
-      {
+      ...(window.__RADSYSX_FHIR_VIEWER__ ? [{
         namespace: "@ohif/fhir-viewer.dataSourcesModule.fhir",
         sourceName: "fhir",
         configuration: ${JSON.stringify(fhirConfiguration, null, 10)},
-      },
+      }] : []),
       {
         namespace: "@ohif/extension-default.dataSourcesModule.dicomlocal",
         sourceName: "dicomlocal",
@@ -194,18 +194,9 @@ async function buildFhirDataSourceBundle() {
     output: {
       path: distRoot,
       filename: temporaryName,
-      library: "radsysx-fhir-datasource",
-      libraryTarget: "umd",
-      globalObject: "globalThis",
+      library: { name: "fhirModule", type: "var" },
     },
-    externals: {
-      "@ohif/core": {
-        commonjs: "@ohif/core",
-        commonjs2: "@ohif/core",
-        amd: "@ohif/core",
-        root: "@ohif/core",
-      },
-    },
+    externals: { "@ohif/core": "var ohifCore" },
     module: {
       rules: [
         {
@@ -246,16 +237,10 @@ async function buildFhirDataSourceBundle() {
 
   const bundle = fs.readFileSync(temporaryPath, "utf8");
   const wrapped = `// Bundled from node-on-fhir/ohif-fhir-viewer at 0935326fcc1eac519929734b061b5a6d645409b1.
-(function registerRadSysXFhirDataSource() {
-  let loadedBundle;
-  window.__RADSYSX_LOAD_FHIR_DATASOURCE__ = function loadRadSysXFhirDataSource() {
-    if (!loadedBundle) {
-      ${bundle}
-      loadedBundle = globalThis["radsysx-fhir-datasource"];
-    }
-    return loadedBundle;
-  };
-})();
+window.__RADSYSX_LOAD_FHIR_DATASOURCE__ = function loadRadSysXFhirDataSource(ohifCore) {
+  ${bundle}
+  return fhirModule.default();
+};
 `;
   fs.writeFileSync(outputPath, wrapped, "utf8");
   fs.rmSync(temporaryPath);
@@ -299,7 +284,6 @@ function patchIndexHtml() {
     [
       '<script src="react.production.min.js"></script>',
       `<script src="radsysx-bootstrap.js?v=${runtimeAssetVersion}"></script>`,
-      `<script src="radsysx-fhir-datasource.js?v=${runtimeAssetVersion}"></script>`,
       `<script src="radsysx-fhir-extension.js?v=${runtimeAssetVersion}"></script>`,
       `<script src="radsysx-live.js?v=${runtimeAssetVersion}"></script>`,
       `<script src="radsysx-ohif-extension.js?v=${runtimeAssetVersion}"></script>`,

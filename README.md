@@ -70,6 +70,10 @@ Use `POST /api/derived-results` for reference registration only. It records `REG
 
 `/viewer/fhir-viewer` is a separate SMART on FHIR entry into the RadSysX OHIF shell. A standard EHR launch supplies opaque `iss` and `launch` parameters; the public SMART client ID comes from `RADSYSX_FHIR_CLIENT_ID` at viewer build time or a `client_id` launch parameter. The FHIR server remains the metadata authority and must allow the RadSysX browser origin through CORS.
 
+Use a browser for EHR authorization so discovery, redirect and callback share a tab. Use HTTPS for the issuer and OAuth endpoints. HTTP is accepted only on loopback. If you set `RADSYSX_FHIR_SERVER_URL`, the launch issuer must match that FHIR base URL, including its path. Leave it unset for deployments that accept multiple issuers.
+
+Serve DICOM attachments directly from the FHIR origin or inline in the resource. The reader skips cross-origin links, redirects and files whose study identifiers disagree. Relative Binary links resolve against the FHIR base. The adapter keeps only the access token, patient context, issuer and expiry for resuming an unexpired session in the same tab. Launch again after expiration or when moving from an older build.
+
 The route resolves FHIR R4 `ImagingStudy` and `DocumentReference` resources into OHIF studies while keeping access tokens in session storage. Do not place patient identifiers, FHIR payloads, or access tokens in its URL. SMART authorization does not create a governed RadSysX session, so report persistence, audit, derived-result writeback, and STOW remain unavailable until an explicit backend contract connects those authorities.
 
 Optional viewer-build settings are:

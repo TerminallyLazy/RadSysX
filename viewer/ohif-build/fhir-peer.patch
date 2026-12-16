@@ -1,0 +1,25 @@
+diff --git a/platform/app/src/appInit.js b/platform/app/src/appInit.js
+--- a/platform/app/src/appInit.js
++++ b/platform/app/src/appInit.js
+@@ -21,5 +21,8 @@
+   WorkflowStepsService,
+   StudyPrefetcherService,
+   MultiMonitorService,
+-  // utils,
++  DicomMetadataStore,
++  IWebApiDataSource,
++  classes,
++  utils,
+ } from '@ohif/core';
+@@ -33,5 +36,11 @@
+  */
+ async function appInit(appConfigOrFunc, defaultExtensions, defaultModes) {
++  window.__RADSYSX_FHIR_EXTENSION__?.registerCore({
++    DicomMetadataStore,
++    IWebApiDataSource,
++    classes: { MetadataProvider: classes.MetadataProvider },
++    utils: { addAccessors: utils.addAccessors },
++  });
+   const commandsManagerConfig = {
+     getAppState: () => {},
+   };

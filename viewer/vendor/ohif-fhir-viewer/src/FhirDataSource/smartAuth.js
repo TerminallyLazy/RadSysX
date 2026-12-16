@@ -1,198 +1,103 @@
-import { addLogEntry } from './fhirClient';
+import { request, secureUrl, validId } from './fhirClient';
 
 const SESSION_KEY = 'fhir_smart_auth_state';
 const TOKEN_KEY = 'fhir_smart_token';
 
-// --- SMART Configuration Discovery ---
-
-export async function fetchSmartConfiguration(issUrl) {
-  // Strip any trailing slash so a slash-terminated iss (e.g. http://host/fhir/R4/) doesn't produce
-  // a double slash. Medplum routes `/fhir/R4//.well-known/...` through the authenticated FHIR router
-  // (→ 401) instead of serving the public discovery document at `/fhir/R4/.well-known/...`.
-  const base = issUrl.replace(/\/+$/, '');
-  const url = `${base}/.well-known/smart-configuration`;
-  const entry = {
-    timestamp: new Date().toISOString(),
-    method: 'GET',
-    url,
-    status: 'pending',
-    error: null,
-  };
-  addLogEntry(entry);
-
-  try {
-    const response = await fetch(url, {
-      headers: { Accept: 'application/json' },
-    });
-    entry.status = response.status;
-
-    if (!response.ok) {
-      throw new Error(`SMART discovery failed with status ${response.status}`);
-    }
-
-    const config = await response.json();
-    return {
-      authorization_endpoint: config.authorization_endpoint,
-      token_endpoint: config.token_endpoint,
-    };
-  } catch (error) {
-    if (entry.status === 'pending') {
-      entry.status = 'error';
-    }
-    entry.error = entry.error || error.message;
-    throw error;
-  }
+function randomValue() {
+  return base64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-// --- PKCE ---
-
-export async function generatePKCE() {
-  const array = new Uint8Array(32);
-  crypto.getRandomValues(array);
-  const codeVerifier = base64UrlEncode(array);
-
-  const encoded = new TextEncoder().encode(codeVerifier);
-  const digest = await crypto.subtle.digest('SHA-256', encoded);
-  const codeChallenge = base64UrlEncode(new Uint8Array(digest));
-
-  return { codeVerifier, codeChallenge };
+function base64Url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function base64UrlEncode(buffer) {
-  let str = '';
-  for (const byte of buffer) {
-    str += String.fromCharCode(byte);
-  }
-  return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function issuer(input, configured) {
+  const url = secureUrl(input);
+  if (url.search) throw new Error('Invalid SMART issuer.');
+  const base = url.href.replace(/\/+$/, '');
+  if (configured && base !== issuer(configured)) throw new Error('Unexpected SMART issuer.');
+  return base;
 }
 
-// --- Authorization URL ---
+function take(key) {
+  const raw = sessionStorage.getItem(key);
+  sessionStorage.removeItem(key);
+  return raw ? JSON.parse(raw) : null;
+}
 
-export function buildAuthorizationUrl({
-  authorizationEndpoint,
-  clientId,
-  redirectUri,
-  scope,
-  state,
-  codeChallenge,
-  iss,
-  launch,
-}) {
-  const params = new URLSearchParams({
-    response_type: 'code',
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    scope,
-    state,
-    code_challenge: codeChallenge,
-    code_challenge_method: 'S256',
-    aud: iss,
+async function authorize(iss, launch, clientId, config, signal) {
+  if (!clientId) throw new Error('A SMART client ID is required.');
+  const base = issuer(iss, config.fhirBaseUrl);
+  const discovery = await request(base + '/.well-known/smart-configuration', {
+    signal, headers: { Accept: 'application/json' },
   });
-  if (launch) {
-    params.set('launch', launch);
-  }
-  return `${authorizationEndpoint}?${params.toString()}`;
-}
-
-// --- Token Exchange ---
-
-export async function exchangeCodeForToken({
-  tokenEndpoint,
-  code,
-  clientId,
-  redirectUri,
-  codeVerifier,
-}) {
-  const entry = {
-    timestamp: new Date().toISOString(),
-    method: 'POST',
-    url: tokenEndpoint,
-    status: 'pending',
-    error: null,
+  const endpoints = await discovery.json();
+  const url = secureUrl(endpoints.authorization_endpoint);
+  const tokenEndpoint = secureUrl(endpoints.token_endpoint).href;
+  const verifier = randomValue();
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  const state = randomValue();
+  const redirectUri = window.location.origin + window.location.pathname;
+  const params = {
+    response_type: 'code', client_id: clientId, redirect_uri: redirectUri, state,
+    scope: config.smartScope || 'launch openid fhirUser patient/*.read',
+    code_challenge: base64Url(new Uint8Array(digest)), code_challenge_method: 'S256',
+    aud: iss, launch,
   };
-  addLogEntry(entry);
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  signal.throwIfAborted();
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify({ state, verifier, clientId, base, tokenEndpoint, redirectUri }));
+  window.location.href = url.href;
+}
 
-  try {
-    const body = new URLSearchParams({
-      grant_type: 'authorization_code',
-      code,
-      client_id: clientId,
-      redirect_uri: redirectUri,
-      code_verifier: codeVerifier,
-    });
-
-    const response = await fetch(tokenEndpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString(),
-    });
-
-    entry.status = response.status;
-
-    if (!response.ok) {
-      throw new Error(`Token exchange failed with status ${response.status}`);
-    }
-
-    const tokenResponse = await response.json();
-    return tokenResponse;
-  } catch (error) {
-    if (entry.status === 'pending') {
-      entry.status = 'error';
-    }
-    entry.error = entry.error || error.message;
-    throw error;
+async function exchange(code, state, config, signal) {
+  const pending = take(SESSION_KEY);
+  const redirectUri = window.location.origin + window.location.pathname;
+  window.history.replaceState({}, '', redirectUri);
+  if (!code || !state || pending?.state !== state || pending.redirectUri !== redirectUri) {
+    throw new Error('Missing or mismatched SMART authorization.');
   }
-}
-
-// --- Auth State (sessionStorage) ---
-
-export function saveAuthState(data) {
-  sessionStorage.setItem(SESSION_KEY, JSON.stringify(data));
-}
-
-export function loadAuthState() {
-  const raw = sessionStorage.getItem(SESSION_KEY);
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-export function clearAuthState() {
-  sessionStorage.removeItem(SESSION_KEY);
-}
-
-// --- Token Storage ---
-
-export function saveToken(tokenResponse) {
-  const data = {
-    ...tokenResponse,
-    _savedAt: Date.now(),
+  const base = issuer(pending.base, config.fhirBaseUrl);
+  const response = await request(secureUrl(pending.tokenEndpoint), {
+    signal, method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'authorization_code', client_id: pending.clientId, code,
+      redirect_uri: redirectUri, code_verifier: pending.verifier,
+    }),
+  });
+  const result = await response.json();
+  if (result.token_type?.toLowerCase() !== 'bearer') throw new Error('Unsupported SMART token.');
+  return {
+    base, patient: result.patient, token: result.access_token,
+    expiresAt: result.expires_in === undefined ? undefined : Date.now() + Number(result.expires_in) * 1000,
   };
-  sessionStorage.setItem(TOKEN_KEY, JSON.stringify(data));
 }
 
-export function getStoredToken() {
-  const raw = sessionStorage.getItem(TOKEN_KEY);
-  if (!raw) return null;
-  try {
-    const data = JSON.parse(raw);
-    // Check expiry: expires_in is seconds from _savedAt
-    if (data.expires_in && data._savedAt) {
-      const expiresAt = data._savedAt + data.expires_in * 1000;
-      if (Date.now() >= expiresAt) {
-        clearToken();
-        return null;
-      }
+export async function smartContext(query, config, signal) {
+  const get = name => query?.get(name);
+  let context;
+  if (get('code') != null || get('state') != null || get('error') != null) {
+    sessionStorage.removeItem(TOKEN_KEY);
+    context = await exchange(get('error') != null ? null : get('code'), get('state'), config, signal);
+  } else if (get('iss') != null || get('launch') != null) {
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(SESSION_KEY);
+    if (get('iss') && get('launch')) {
+      await authorize(get('iss'), get('launch'), get('client_id') || config.smartClientId, config, signal);
     }
-    return data;
-  } catch {
     return null;
+  } else {
+    context = take(TOKEN_KEY);
+    if (!context?.expiresAt) return null;
   }
-}
 
-export function clearToken() {
-  sessionStorage.removeItem(TOKEN_KEY);
+  signal.throwIfAborted();
+  if (!validId(context.patient) || typeof context.token !== 'string' || !context.token.trim()) return null;
+  context.base = issuer(context.base, config.fhirBaseUrl);
+  // A token without an advertised lifetime belongs only to the current in-memory launch.
+  if (context.expiresAt !== undefined) {
+    if (!Number.isFinite(context.expiresAt) || context.expiresAt <= Date.now()) return null;
+    sessionStorage.setItem(TOKEN_KEY, JSON.stringify(context));
+  }
+  return { ...context, signal };
 }

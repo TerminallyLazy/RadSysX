@@ -10,6 +10,7 @@ Own the pinned OHIF source-build inputs: upstream commit, source patch, pnpm wor
 - Build browser code from the pinned source with the patched dependencies; never fall back to the npm package's prebuilt `dist`.
 - No advisory suppressions. Exclude upstream documentation, CLI, Cypress, and rsbuild tooling that the production Rspack build does not use.
 - Keep replacements explicit: `validate.js` uses the Social Tables security fork, and the ITK download utility uses the maintained XhmikosR decompressor.
+- Apply `fhir-peer.patch` independently to the app initializer. Only the SMART extension receives the same OHIF metadata store, web API factory, metadata provider and sequence accessor used by the viewer.
 - Changes to any input invalidate the generated source cache and the desktop viewer build.
 - Regenerate the lockfile in the prepared source checkout, then copy it here and audit before committing. Do not edit lockfile versions by hand.
 

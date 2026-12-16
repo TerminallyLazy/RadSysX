@@ -1,39 +1,28 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 
-const scriptsRoot = path.dirname(fileURLToPath(import.meta.url));
-const bridgeSource = fs.readFileSync(
-  path.resolve(scriptsRoot, "../assets/radsysx-fhir-extension.js"),
-  "utf8",
-);
+const script = fs.readFileSync(new URL("../assets/radsysx-fhir-extension.js", import.meta.url), "utf8");
+const window = {};
+vm.runInNewContext(script, { window });
+assert.equal(window.__RADSYSX_FHIR_EXTENSION__, undefined);
+
+window.__RADSYSX_FHIR_VIEWER__ = true;
+const document = { currentScript: { src: "https://viewer.example/viewer/radsysx-fhir-extension.js?v=test" } };
+vm.runInNewContext(script, { window, document, URL });
+const bridge = window.__RADSYSX_FHIR_EXTENSION__;
+assert.throws(() => bridge.getDataSourcesModule(), /pinned core peer/);
 const core = {
   DicomMetadataStore: {},
   IWebApiDataSource: {},
-  classes: { MetadataProvider: class MetadataProvider {} },
+  classes: { MetadataProvider: {} },
   utils: { addAccessors() {} },
 };
-const moduleFactory = function services_DicomMetadataStore_DataSources_IWebApiDataSource() {};
-const runtimeRequire = (moduleId) => (moduleId === "core" ? { default: core } : {});
-runtimeRequire.m = { core: moduleFactory };
-
-const window = {
-  webpackChunk: [],
-  __RADSYSX_LOAD_FHIR_DATASOURCE__: () => ({
-    default: () => [{ name: "fhir", type: "webApi" }],
-  }),
+bridge.registerCore(core);
+window.__RADSYSX_LOAD_FHIR_DATASOURCE__ = peer => {
+  assert.equal(peer, core);
+  return [{ name: "fhir", type: "webApi" }];
 };
-window.webpackChunk.push = (entry) => {
-  entry[2](runtimeRequire);
-};
-
-vm.runInNewContext(bridgeSource, { window });
-
-const modules = window.__RADSYSX_FHIR_EXTENSION__.getDataSourcesModule();
-assert.equal(window["@ohif/core"], core);
-assert.deepEqual(
-  modules.map(({ name, type }) => ({ name, type })),
-  [{ name: "fhir", type: "webApi" }],
-);
+await bridge.preRegistration();
+assert.deepEqual(bridge.getDataSourcesModule(), [{ name: "fhir", type: "webApi" }]);
+assert.equal(window["@ohif/core"], undefined);

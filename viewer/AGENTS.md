@@ -16,6 +16,7 @@
 - `dist/` is generated output from `npm run build --workspace viewer`; do not hand-edit generated bundles for durable behavior.
 - Governed viewer runtime must resolve opaque launch sessions through the backend and bind OHIF to returned same-origin DICOMweb roots. Standalone desktop/local OHIF routes may use OHIF's `dicomlocal` data source without a governed launch.
 - `/viewer/fhir-viewer` is the standalone SMART on FHIR route. It uses the pinned FHIR R4 data source, keeps SMART launch handling separate from RadSysX opaque launches, and must not imply governed report, audit, derived-result, or STOW behavior.
+- Only the SMART route loads the FHIR data source. Use the reviewed OHIF core peer and separate SMART authorization. Discover studies once per launch, match patient context and DICOM UIDs, and release attachment URLs on study reload or replacement. Keep data requests on the issuer origin, with no redirects or ambient cookies.
 - RadSysX report, AI, derived-result, and audit UI belongs in the OHIF extension/mode assets or backend contracts, not an ad hoc sidecar. The AI sidebar uses the backend Live contract for selectable Gemini/OpenAI providers and a persistent typed controller, with explicit data attestation and media controls. It retains unsent local drafts when unavailable. Session allocation is not readiness; only provider setup completion may enable live media.
 
 ## Work Guidance

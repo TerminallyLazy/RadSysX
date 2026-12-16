@@ -1,70 +1,25 @@
 // @ts-check
 
 (function radsysxFhirExtension() {
-  const EXTENSION_ID = "@ohif/fhir-viewer";
+  if (!window.__RADSYSX_FHIR_VIEWER__) return;
+
+  const url = new URL(document.currentScript.src);
+  url.pathname = url.pathname.replace(/radsysx-fhir-extension\.js$/, "radsysx-fhir-datasource.js");
+  let core;
 
   window.__RADSYSX_FHIR_EXTENSION__ = {
-    id: EXTENSION_ID,
+    id: "@ohif/fhir-viewer",
+    registerCore(peer) {
+      core = peer;
+    },
+    async preRegistration() {
+      if (!window.__RADSYSX_LOAD_FHIR_DATASOURCE__) await import(url.href);
+    },
     getDataSourcesModule() {
-      exposeOhifCorePeer();
-      const bundle = window.__RADSYSX_LOAD_FHIR_DATASOURCE__?.();
-      if (typeof bundle?.default !== "function") {
-        throw new Error("The RadSysX FHIR data source bundle is unavailable.");
+      if (!core?.DicomMetadataStore || !core.IWebApiDataSource || !core.classes?.MetadataProvider || !core.utils?.addAccessors) {
+        throw new Error("The OHIF FHIR adapter needs the pinned core peer.");
       }
-      return bundle.default();
+      return window.__RADSYSX_LOAD_FHIR_DATASOURCE__(core);
     },
   };
-
-  function exposeOhifCorePeer() {
-    const existing = window["@ohif/core"];
-    if (isOhifCore(existing)) {
-      return;
-    }
-
-    let webpackRequire;
-    const chunkQueue = window.webpackChunk;
-    if (!Array.isArray(chunkQueue)) {
-      throw new Error("The OHIF webpack runtime is unavailable.");
-    }
-
-    chunkQueue.push([
-      ["radsysx-fhir-core-peer"],
-      {},
-      (runtimeRequire) => {
-        webpackRequire = runtimeRequire;
-      },
-    ]);
-
-    if (!webpackRequire?.m) {
-      throw new Error("The OHIF module registry is unavailable.");
-    }
-
-    for (const [moduleId, factory] of Object.entries(webpackRequire.m)) {
-      const source = String(factory);
-      if (
-        !source.includes("services_DicomMetadataStore") ||
-        !source.includes("DataSources_IWebApiDataSource")
-      ) {
-        continue;
-      }
-
-      const moduleExports = webpackRequire(moduleId);
-      const core = Object.values(moduleExports).find(isOhifCore);
-      if (core) {
-        window["@ohif/core"] = core;
-        return;
-      }
-    }
-
-    throw new Error("The bundled OHIF core peer could not be resolved.");
-  }
-
-  function isOhifCore(value) {
-    return Boolean(
-      value?.DicomMetadataStore &&
-        value?.IWebApiDataSource &&
-        value?.classes?.MetadataProvider &&
-        value?.utils?.addAccessors,
-    );
-  }
 })();

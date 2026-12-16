@@ -15,6 +15,7 @@
 - Build the pinned OHIF source, bundle the pinned FHIR/SMART data-source slice, copy RadSysX assets and logos, and patch runtime configuration. Resolve the React UMD asset against the OHIF checkout so the shell can upgrade React independently.
 - `test:security` also runs `test-workspace.mjs` against the built extension with synthetic sessions. Check read-only controls, launch-scoped drafts, update conflicts, safe upload failures and actual storage confirmations.
 - `test-fhir-datasource.mjs` runs the built FHIR adapter with synthetic ImagingStudy and DocumentReference resources and a Part 10 attachment in `test:security`. The bridge check can run before a build.
+- Include `ohif-build/fhir-peer.patch` in the upstream fingerprint. The FHIR bundle accepts the restricted core peer as an argument. Register its source and mode only on the FHIR route. Check the compiled app handoff and synthetic SMART code exchange, token expiry, study ownership, attachment retrieval and multi-frame numbering in `test:security`.
 - Build script must cache-bust injected RadSysX runtime assets in `index.html` so Electron/Chromium does not keep stale extension, mode, bootstrap, or CSS behavior.
 - `build-live.mjs` compiles strict TypeScript and checks structural compatibility with `@radsysx/clinical-web`, bundles the persistent Live controller as `radsysx-live.js`, and emits `radsysx-audio-worklet.js`. Both outputs participate in injected asset cache busting. Intermediate output stays under ignored `.cache/live-runtime/`.
 - Generated files belong in `viewer/dist/`.

@@ -155,6 +155,7 @@ Last updated: 2026-12-16
 
 - Do not put PHI-bearing launch context directly into viewer URLs.
 - SMART launches may use the standard opaque `iss`, `launch`, `client_id`, `code`, and `state` parameters on `/viewer/fhir-viewer`; do not add patient identifiers, FHIR payloads, or access tokens to that URL.
+- SMART data access belongs to the authorized FHIR origin. Require HTTPS except on loopback. When configured, `RADSYSX_FHIR_SERVER_URL` pins the issuer. Never forward a bearer token to another attachment origin or follow resource redirects.
 - Use opaque launch tokens. On resolution, verify the issuing actor and role, context signature, expiry, and current permissions before recording a successful view. A requested viewer scope can only narrow the signed session.
 - The seeded QA persona reads studies, reports and audit history. Both radiologist personas can also import studies, save reports, run AI and store derived results. Authorize every mutation on the backend, including when a UI control is hidden.
 - Do not write uploads into public static paths for clinical workflows. Protect local DICOMweb reads with signed `study.read` authorization and no-store responses.

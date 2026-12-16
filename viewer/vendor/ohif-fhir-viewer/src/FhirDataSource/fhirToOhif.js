@@ -29,14 +29,10 @@ export function imagingStudyToStudySummary(imagingStudy, patientName) {
 }
 
 function extractStudyInstanceUID(imagingStudy) {
-  if (!imagingStudy.identifier) return '';
-  const dicomUid = imagingStudy.identifier.find(
-    id => id.system === 'urn:dicom:uid' || (id.value && id.value.startsWith('urn:oid:'))
+  const dicomUid = imagingStudy.identifier?.find(
+    id => typeof id.value === 'string' && (id.system === 'urn:dicom:uid' || id.value.startsWith('urn:oid:'))
   );
-  if (dicomUid) {
-    return dicomUid.value.replace('urn:oid:', '');
-  }
-  return imagingStudy.id || '';
+  return dicomUid?.value.replace(/^urn:oid:/, '') || '';
 }
 
 function extractModalities(imagingStudy) {

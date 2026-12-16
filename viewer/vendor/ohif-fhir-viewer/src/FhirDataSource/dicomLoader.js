@@ -3,96 +3,37 @@ import { fetchDicomFile } from './fhirClient';
 
 const { DicomMessage, DicomMetaDictionary } = dcmjs.data;
 
-function base64ToArrayBuffer(base64) {
-  const binaryString = atob(base64);
-  const bytes = new Uint8Array(binaryString.length);
-  for (let i = 0; i < binaryString.length; i++) {
-    bytes[i] = binaryString.charCodeAt(i);
-  }
+function decode(data) {
+  if (typeof data !== 'string') throw new Error('Missing DICOM content.');
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(data).buffer;
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes.buffer;
 }
 
-function inspectBuffer(arrayBuffer) {
-  const bytes = new Uint8Array(arrayBuffer);
-  const hasDICM = bytes.length >= 132 &&
-    bytes[128] === 0x44 && bytes[129] === 0x49 &&
-    bytes[130] === 0x43 && bytes[131] === 0x4D;
-  const startsWithBrace = bytes[0] === 0x7B;
-  return { hasDICM, startsWithBrace, size: bytes.length };
-}
-
-function naturalizeDataset(arrayBuffer) {
-  const info = inspectBuffer(arrayBuffer);
-
-  // Handle FHIR Binary JSON wrapper: {"resourceType":"Binary","data":"base64..."}
-  if (info.startsWithBrace) {
-    try {
-      const text = new TextDecoder().decode(arrayBuffer);
-      const json = JSON.parse(text);
-      if (json.data) {
-        arrayBuffer = base64ToArrayBuffer(json.data);
-      } else {
-        throw new Error('Response is JSON but has no "data" field — not a FHIR Binary resource');
-      }
-    } catch (e) {
-      throw e;
-    }
+export async function loadDicomFromAttachment(context, attachment) {
+  if (attachment.contentType && attachment.contentType !== 'application/dicom') {
+    throw new Error('Unsupported attachment type.');
   }
-
-  // Try Part 10 first, fall back to raw dataset (no preamble)
-  let dicomData;
+  let bytes = attachment.url ? await fetchDicomFile(context, attachment.url) : decode(attachment.data);
+  // FHIR Binary can return a JSON envelope even when the attachment points to DICOM.
+  if (new Uint8Array(bytes)[0] === 0x7b) {
+    const binary = JSON.parse(new TextDecoder().decode(bytes));
+    if (binary.resourceType !== 'Binary' || (binary.contentType && binary.contentType !== 'application/dicom')) {
+      throw new Error('Expected a DICOM Binary resource.');
+    }
+    bytes = decode(binary.data);
+  }
+  let parsed;
   try {
-    dicomData = DicomMessage.readFile(arrayBuffer);
-  } catch (e) {
-    try {
-      dicomData = DicomMessage.readFile(arrayBuffer, {
-        TransferSyntaxUID: '1.2.840.10008.1.2',
-      });
-    } catch {
-      const errInfo = inspectBuffer(arrayBuffer);
-      throw new Error(
-        `Failed to parse DICOM payload (${errInfo.size} bytes, DICM=${errInfo.hasDICM})`
-      );
-    }
+    parsed = DicomMessage.readFile(bytes);
+  } catch {
+    parsed = DicomMessage.readFile(bytes, { TransferSyntaxUID: '1.2.840.10008.1.2' });
   }
-
-  const dataset = DicomMetaDictionary.naturalizeDataset(dicomData.dict);
-  dataset._meta = DicomMetaDictionary.namifyDataset(dicomData.meta);
-  return dataset;
-}
-
-export function parseDicomArrayBuffer(arrayBuffer) {
-  return naturalizeDataset(arrayBuffer);
-}
-
-export async function loadDicomFromAttachment(attachment, serverRoot, authToken) {
-  let arrayBuffer;
-  let imageId;
-
-  if (attachment.url) {
-    const url = attachment.url.startsWith('http')
-      ? attachment.url
-      : `${serverRoot}${attachment.url}`;
-    imageId = `dicomweb:${url}`;
-    arrayBuffer = await fetchDicomFile(serverRoot, attachment.url, { authToken });
-  } else if (attachment.data) {
-    // Skip non-DICOM content types
-    if (attachment.contentType && attachment.contentType !== 'application/dicom') {
-      throw new Error(`Skipping non-DICOM attachment (contentType: ${attachment.contentType})`);
-    }
-
-    arrayBuffer = base64ToArrayBuffer(attachment.data);
-    const blob = new Blob([arrayBuffer], { type: 'application/dicom' });
-    const blobUrl = URL.createObjectURL(blob);
-    imageId = `dicomweb:${blobUrl}`;
-  } else {
-    throw new Error('DocumentReference attachment has neither url nor data');
-  }
-
-  const naturalizedDataset = naturalizeDataset(arrayBuffer);
-
-  return {
-    imageId,
-    metadata: naturalizedDataset,
-  };
+  // Cornerstone reads the original bytes. Keep large pixel arrays out of OHIF metadata.
+  for (const tag of ['7FE00010', '7FE00008', '7FE00009']) delete parsed.dict[tag];
+  const metadata = DicomMetaDictionary.naturalizeDataset(parsed.dict);
+  metadata._meta = DicomMetaDictionary.namifyDataset(parsed.meta);
+  return { metadata, bytes };
 }

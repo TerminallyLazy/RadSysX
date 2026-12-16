@@ -17,4 +17,12 @@ patient/*.read` SMART scope. Browser-side DICOM writeback and dynamic SMART clie
 registration are disabled. The adapter and bundle wiring live outside this
 directory in `viewer/assets` and `viewer/scripts`.
 
+RadSysX scopes discovery and metadata caches to one SMART authorization,
+pins the issuer when configured, and limits bearer use to the FHIR origin.
+The app loads this module only on the SMART route with core interfaces from
+`viewer/ohif-build/fhir-peer.patch`. Preserve the synthetic login, Binary and
+GridFS checks in `viewer/scripts/test-fhir-datasource.mjs` when rebasing.
+The viewer uses one-based frame numbers and skips invalid counts or counts
+over 100,000 per instance.
+
 License: MIT. See `LICENSE`.

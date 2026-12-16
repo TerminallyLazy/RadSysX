@@ -57,6 +57,10 @@ assert.ok(fs.existsSync(path.join(viewerRoot, 'dist', 'oidc-client-ts.min.js')))
 const index = fs.readFileSync(path.join(viewerRoot, 'dist', 'index.html'), 'utf8');
 assert.ok(index.includes('resolveViewerBasePath'), 'minification must not remove the deployment base bootstrap');
 assert.ok(!/window\.PUBLIC_URL\s*=\s*["']\/["']/.test(index), 'no later assignment may reset the viewer base');
+assert.ok(!index.includes('radsysx-fhir-datasource.js'), 'only the SMART entry should load the FHIR bundle');
+const app = [...shipped].find(name => /^app\.bundle\..+\.js$/.test(name));
+assert.ok(app, 'missing pinned OHIF app entry');
+assert.match(fs.readFileSync(path.join(viewerRoot, 'dist', app), 'utf8'), /__RADSYSX_FHIR_EXTENSION__\??\.registerCore\(/);
 await import('./test-workspace.mjs');
 await import('./test-fhir-datasource.mjs');
 console.log('Security dependency compatibility and build provenance checks passed.');

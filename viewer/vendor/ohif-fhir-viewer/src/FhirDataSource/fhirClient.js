@@ -1,80 +1,64 @@
-export function subscribeToQueryLog(listener) {
-  listener([]);
-  return () => {};
-}
-
-export function getQueryLog() {
-  return [];
-}
-
-export function clearQueryLog() {}
-
-export function addLogEntry() {}
-
-export async function fhirFetch(baseUrl, path, { authToken, accept, responseType } = {}) {
-  const url = `${baseUrl.replace(/\/+$/, '')}${path}`;
-  const headers = {};
-  if (accept) {
-    headers['Accept'] = accept;
-  } else {
-    headers['Accept'] = 'application/fhir+json';
+export function secureUrl(input, base) {
+  const url = new URL(input, base);
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.username || url.password || url.hash ||
+      (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))) {
+    throw new Error('FHIR requires HTTPS or a loopback server.');
   }
-  if (authToken) {
-    headers['Authorization'] = `Bearer ${authToken}`;
+  return url;
+}
+
+export async function request(url, options) {
+  const response = await fetch(url, {
+    ...options,
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    cache: 'no-store',
+    redirect: 'error',
+  });
+  if (!response.ok) throw new Error(`FHIR request failed with status ${response.status}.`);
+  return response;
+}
+
+export function validId(id) {
+  return typeof id === 'string' && /^[A-Za-z0-9.-]{1,64}$/.test(id) && id !== '.' && id !== '..';
+}
+
+async function read(context, path, accept) {
+  const { base, token, expiresAt, signal } = context;
+  signal.throwIfAborted();
+  const url = secureUrl(path, base + '/');
+  if (url.origin !== new URL(base).origin || Date.now() >= expiresAt) {
+    throw new Error('The resource is outside the active SMART authorization.');
   }
-
-  try {
-    const response = await fetch(url, { headers });
-
-    if (!response.ok) {
-      throw new Error(`FHIR request failed with status ${response.status}`);
-    }
-
-    if (responseType === 'arraybuffer') {
-      return response.arrayBuffer();
-    }
-    return response.json();
-  } catch (error) {
-    throw error;
-  }
+  return request(url, { signal, headers: { Accept: accept, Authorization: `Bearer ${token}` } });
 }
 
-export function fetchPatient(baseUrl, patientId, opts = {}) {
-  return fhirFetch(baseUrl, `/Patient/${encodeURIComponent(patientId)}`, opts);
+async function resource(context, path) {
+  const response = await read(context, path, 'application/fhir+json');
+  return response.json();
 }
 
-export function fetchImagingStudies(baseUrl, patientId, opts = {}) {
-  return fhirFetch(baseUrl, `/ImagingStudy?patient=${encodeURIComponent(patientId)}`, opts);
+export function fetchPatient(context) {
+  return resource(context, `Patient/${context.patient}`);
 }
 
-export function fetchImagingStudyById(baseUrl, imagingStudyId, opts = {}) {
-  return fhirFetch(baseUrl, `/ImagingStudy/${encodeURIComponent(imagingStudyId)}`, opts);
+export function fetchImagingStudies(context) {
+  return resource(context, `ImagingStudy?patient=${context.patient}`);
 }
 
-export function fetchDocumentReferences(baseUrl, { patientId, imagingStudyId } = {}, opts = {}) {
-  let path = `/DocumentReference?patient=${encodeURIComponent(patientId)}&type=http://loinc.org|18748-4`;
-  if (imagingStudyId) {
-    path += `&related=ImagingStudy/${encodeURIComponent(imagingStudyId)}`;
-  }
-  return fhirFetch(baseUrl, path, opts);
+export function fetchImagingStudyById(context, id) {
+  if (!validId(id)) throw new Error('Invalid ImagingStudy identifier.');
+  return resource(context, `ImagingStudy/${id}`);
 }
 
-export function fetchDicomFile(serverRoot, fileUrl, opts = {}) {
-  const url = fileUrl.startsWith('http') ? fileUrl : `${serverRoot}${fileUrl}`;
+export function fetchDocumentReferences(context, studyId) {
+  const query = new URLSearchParams({ patient: context.patient, type: 'http://loinc.org|18748-4' });
+  if (validId(studyId)) query.set('related', `ImagingStudy/${studyId}`);
+  return resource(context, `DocumentReference?${query}`);
+}
 
-  const headers = {};
-  if (opts.authToken) {
-    headers['Authorization'] = `Bearer ${opts.authToken}`;
-  }
-
-  return fetch(url, { headers })
-    .then(response => {
-      if (!response.ok) {
-        throw new Error(`DICOM fetch failed: ${response.status}`);
-      }
-      return response.arrayBuffer();
-    })
-    .catch(error => {
-      throw error;
-    });
+export async function fetchDicomFile(context, path) {
+  const response = await read(context, path, 'application/dicom, application/fhir+json');
+  return response.arrayBuffer();
 }

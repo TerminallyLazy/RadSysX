@@ -12,9 +12,11 @@ const sourceDist = path.join(sourceRoot, 'platform', 'app', 'dist');
 const stampPath = path.join(sourceRoot, 'radsysx-build.json');
 const pnpmCli = path.resolve(viewerRoot, '..', 'node_modules', 'pnpm', 'bin', 'pnpm.mjs');
 
+const patches = ['source.patch', 'study-tools.patch', 'fhir-peer.patch'];
+
 export function ohifBuildFingerprint() {
   const hash = createHash('sha256');
-  for (const name of ['source.json', 'source.patch', 'study-tools.patch', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']) {
+  for (const name of ['source.json', ...patches, 'pnpm-workspace.yaml', 'pnpm-lock.yaml']) {
     hash.update(name).update(fs.readFileSync(path.join(inputs, name)));
   }
   hash.update(fs.readFileSync(path.join(viewerRoot, 'package.json')));
@@ -60,7 +62,7 @@ export function buildOhifSource() {
   if (app.name !== '@ohif/app' || app.version !== source.version) {
     throw new Error('OHIF source version does not match the pinned build inputs.');
   }
-  for (const name of ['source.patch', 'study-tools.patch']) {
+  for (const name of patches) {
     const patch = path.join(inputs, name);
     const alreadyApplied = spawnSync('git', ['apply', '--reverse', '--check', patch], { cwd: sourceRoot, stdio: 'pipe' }).status === 0;
     if (!alreadyApplied) run('git', ['apply', patch]);
