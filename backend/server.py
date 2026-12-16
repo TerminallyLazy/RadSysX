@@ -1003,6 +1003,14 @@ async def install_mcp_server(request: MCPServerInstallRequest):
 
 if RESEARCH_RUNTIME:
     app.include_router(research_router)
+    from importlib.util import find_spec
+
+    if find_spec("numpy") and find_spec("PIL"):
+        if __package__:
+            from .biomedparse_api import router as biomedparse_router
+        else:
+            from biomedparse_api import router as biomedparse_router
+        app.include_router(biomedparse_router)
 
 
 @app.get("/")

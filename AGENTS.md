@@ -145,7 +145,7 @@ Last updated: 2026-12-16
   - `backend/biomedparse_demo.py`
   - `backend/biomedparse_demo_worker.py`
   - `backend/mcp/*`
-  - `backend/biomedparse_api.py`
+  - `backend/biomedparse_api.py` (research only, mounted at `/api/biomedparse/v1` when NumPy and Pillow are installed, see `DEPLOY_GPU.md`)
 - Research-only routes must stay gated outside `pilot` and `clinical` modes.
 
 ## Security And PHI Rules

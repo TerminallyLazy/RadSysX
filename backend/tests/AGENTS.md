@@ -22,6 +22,8 @@
 
 ## Verification
 
+- Test BioMedParse form/query compatibility, ZIP ordering and mode isolation without loading model weights. The separate research suite also reads real synthetic raw and compressed NIfTI volumes using NiBabel.
+
 - `python3 -m pytest backend/tests/test_clinical_*.py backend/tests/test_local_imaging.py`
 - CI tests the clinical platform and `test_local_imaging.py` before installing AI dependencies, then runs `python3 -m pytest backend/tests -q` with the AI requirements and NumPy. Keep collection GPU-independent. `test_heatmap_validation.py` exercises the research router and synthetic NPZ files without model weights.
 

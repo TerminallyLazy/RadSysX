@@ -1,22 +1,35 @@
+import asyncio
 import base64
 import io
 import os
+import math
+import shutil
 import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import List, Literal, Optional
+from typing import BinaryIO, List, Literal, Optional
+from uuid import uuid4
 
 import numpy as np
 import pydicom
-from fastapi import APIRouter, File, HTTPException, UploadFile, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BP_ROOT = REPO_ROOT / "BiomedParse-2"
-if BP_ROOT.is_dir() and str(BP_ROOT) not in sys.path:
-    sys.path.append(str(BP_ROOT))
+MAX_UPLOAD_BYTES = 1024**3
+MAX_VOLUME_VOXELS = 512 * 512 * 1024
+_inference_lock = asyncio.Lock()
+
+
+def _load_checkout():
+    if BP_ROOT.is_dir() and str(BP_ROOT) not in sys.path:
+        sys.path.append(str(BP_ROOT))
+
 
 router = APIRouter(prefix="/api/biomedparse/v1", tags=["biomedparse"])
 
@@ -24,7 +37,6 @@ router = APIRouter(prefix="/api/biomedparse/v1", tags=["biomedparse"])
 # Globals initialized lazily
 MODEL_2D = None
 MODEL_3D = None
-MODEL_3D_CFG = None
 
 TMP_DIR = REPO_ROOT / "backend" / "tmp" / "biomedparse"
 
@@ -152,19 +164,16 @@ def _init_model_2d():
 
 
 def _init_model_3d():
-    global MODEL_3D, MODEL_3D_CFG
+    global MODEL_3D
     if MODEL_3D is not None:
         return MODEL_3D
 
     import hydra
     import torch
-    from hydra.core.global_hydra import GlobalHydra
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    GlobalHydra.instance().clear()
-    hydra.initialize(config_path=str(BP_ROOT / "configs"), job_name="bp3d_server")
-    cfg = hydra.compose(config_name="biomedparse_3D")
-    MODEL_3D_CFG = cfg
+    with hydra.initialize_config_dir(config_dir=str(BP_ROOT / "configs"), version_base=None):
+        cfg = hydra.compose(config_name="biomedparse_3D")
     model = hydra.utils.instantiate(cfg, _convert_="object")
 
     # Checkpoint path
@@ -177,17 +186,19 @@ def _init_model_3d():
     model.load_pretrained(ckpt_path)
     model.to(device)
     model.eval()
-    TMP_DIR.mkdir(parents=True, exist_ok=True)
+    TMP_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     MODEL_3D = model
     return MODEL_3D
 
 
-def _image_from_upload(contents: bytes, filename: str) -> Image.Image:
+def _image_from_upload(source: BinaryIO, filename: str) -> Image.Image:
     """Create a 2D PIL RGB image from common formats or DICOM single-frame."""
     name_lower = filename.lower()
     if name_lower.endswith((".dcm", ".dicom")):
-        ds = pydicom.dcmread(io.BytesIO(contents))
-        pixel_array = ds.pixel_array.astype(float)
+        ds = pydicom.dcmread(source)
+        if int(getattr(ds, "NumberOfFrames", 1)) != 1 or ds.Rows * ds.Columns > MAX_VOLUME_VOXELS:
+            raise HTTPException(422, "Expected a supported single-frame DICOM image")
+        pixel_array = ds.pixel_array.astype(np.float32)
         slope = getattr(ds, "RescaleSlope", 1.0)
         intercept = getattr(ds, "RescaleIntercept", 0.0)
         pixel_array = pixel_array * slope + intercept
@@ -210,7 +221,8 @@ def _image_from_upload(contents: bytes, filename: str) -> Image.Image:
         return Image.fromarray(img).convert("RGB")
 
     # Standard image
-    return Image.open(io.BytesIO(contents)).convert("RGB")
+    with Image.open(source) as image:
+        return image.convert("RGB")
 
 
 def _png_base64_from_mask(mask: np.ndarray) -> str:
@@ -220,17 +232,18 @@ def _png_base64_from_mask(mask: np.ndarray) -> str:
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def _infer_2d(contents: bytes, filename: str, prompts: List[str], return_heatmap: bool = False, threshold: float = 0.5) -> List[dict]:
+def _infer_2d(source: BinaryIO, prompts: List[str], filename: str, return_heatmap: bool = False, threshold: float = 0.5) -> List[dict]:
+    _load_checkout()
     import torch
     from modeling.language.loss import vl_similarity
     from torchvision import transforms
 
     model = _init_model_2d()
 
-    t = [transforms.Resize((1024, 1024), interpolation=Image.BICUBIC)]
+    t = [transforms.Resize((1024, 1024), interpolation=Image.Resampling.BICUBIC)]
     transform = transforms.Compose(t)
 
-    image = _image_from_upload(contents, filename)
+    image = _image_from_upload(source, filename)
     width, height = image.size
     image_resize = transform(image)
     image_np = np.asarray(image_resize)
@@ -290,338 +303,230 @@ def _infer_2d(contents: bytes, filename: str, prompts: List[str], return_heatmap
     return results_out
 
 
-def _infer_3d_nifti(contents: bytes, prompts: List[str], threshold: float = 0.5, return_heatmap: bool = False, slice_batch_size: Optional[int] = None) -> List[dict]:
-    import nibabel as nib
+def _infer_3d_volume(vol: np.ndarray, prompts: List[str], threshold: float, return_heatmap: bool,
+                     slice_batch_size: Optional[int]) -> List[dict]:
+    _load_checkout()
     import torch
     from utils import process_input, process_output
 
     model = _init_model_3d()
     device = next(model.parameters()).device
+    # Process to model input
+    imgs, pad_width, padded_size, valid_axis = process_input(vol, 512)
+    imgs = imgs.to(device).int()
 
-    # Save to temp and load with nibabel
-    with tempfile.NamedTemporaryFile(delete=False, suffix='.nii.gz') as tmp:
-        tmp.write(contents)
-        tmp_path = tmp.name
-    try:
-        nii = nib.load(tmp_path)
-        vol = nii.get_fdata()  # float64
-        # Process to model input
-        imgs, pad_width, padded_size, valid_axis = process_input(vol, 512)
-        imgs = imgs.to(device).int()
+    # Compose text as single string with [SEP]
+    text = "[SEP]".join(prompts)
 
-        # Compose text as single string with [SEP]
-        text = "[SEP]".join(prompts)
+    input_tensor = {
+        "image": imgs.unsqueeze(0),  # [1, D, H, W]
+        "text": [text],
+    }
 
-        input_tensor = {
-            "image": imgs.unsqueeze(0),  # [1, D, H, W]
-            "text": [text],
+    with torch.no_grad():
+        sbs = _effective_slice_batch_size(slice_batch_size)
+        output = model(input_tensor, mode="eval", slice_batch_size=sbs)
+
+    mask_preds = output["predictions"]["pred_gmasks"]  # [N, D, H, W]
+    object_existence = output["predictions"]["object_existence"]  # [N, D]
+
+    # Resize to target 512x512 just like reference
+    mask_preds = torch.nn.functional.interpolate(mask_preds, size=(512, 512), mode="bicubic", align_corners=False, antialias=True)
+
+    # Apply thresholding using object existence (slice-wise NMS)
+    # Implement a conservative post-process: sigmoid and mask by existence>threshold
+    mask_probs = mask_preds.sigmoid()
+    existence_probs = object_existence.sigmoid()
+
+    # Build volumetric masks per prompt
+    results_out = []
+    for i, prompt in enumerate(prompts):
+        # Some checkpoints may return fewer queries than prompts; guard index
+        if i >= mask_probs.shape[0]:
+            break
+        probs_i = mask_probs[i]  # [D, H, W]
+        exist_i = existence_probs[i]  # [D]
+        # Gate slices by existence
+        keep = (exist_i > threshold).float().view(-1, 1, 1)
+        gated = probs_i * keep
+
+        # Recover original geometry
+        vol_mask_prob = gated.detach().cpu()
+        # Nearest upsample to padded size if needed is handled by process_output (expects int/binary)
+        vol_mask_bin = (vol_mask_prob > threshold).int()
+        vol_mask_np = process_output(vol_mask_bin, pad_width, padded_size, valid_axis)
+        heatmap_url: Optional[str] = None
+        if return_heatmap:
+            # Recover probability volume and persist as NPZ (uint8 0-255)
+            vol_prob_np = process_output(vol_mask_prob, pad_width, padded_size, valid_axis)
+            vol_prob_u8 = (np.clip(vol_prob_np, 0.0, 1.0) * 255.0).astype(np.uint8)
+            prob_id = uuid4().hex
+            prob_path = TMP_DIR / f"prob_{prob_id}.npz"
+            np.savez_compressed(str(prob_path), prob=vol_prob_u8)
+            heatmap_url = f"{router.prefix}/files/{prob_path.name}"
+            _validate_heatmap_npz(prob_path)
+
+        # Confidences
+        presence_conf = float(exist_i.max().item())
+        mask_conf = float(vol_mask_prob[vol_mask_bin > 0].mean().item()) if (vol_mask_bin > 0).any() else 0.0
+
+        # Persist as NPZ
+        file_id = uuid4().hex
+        out_path = TMP_DIR / f"seg_{file_id}.npz"
+        np.savez_compressed(str(out_path), seg=vol_mask_np.astype(np.uint8))
+
+        result_entry = {
+            "prompt": prompt,
+            "description": prompt,
+            "presence_confidence": presence_conf,
+            "mask_confidence": mask_conf,
+            "mask_format": "npz",
+            "mask_shape": list(vol_mask_np.shape),
+            "mask_url": f"{router.prefix}/files/{out_path.name}",
         }
+        if heatmap_url:
+            result_entry["heatmap_url"] = heatmap_url
+        results_out.append(result_entry)
 
-        with torch.no_grad():
-            sbs = _effective_slice_batch_size(slice_batch_size)
-            output = model(input_tensor, mode="eval", slice_batch_size=sbs)
+    return results_out
 
-        mask_preds = output["predictions"]["pred_gmasks"]  # [N, D, H, W]
-        object_existence = output["predictions"]["object_existence"]  # [N, D]
 
-        # Resize to target 512x512 just like reference
-        mask_preds = torch.nn.functional.interpolate(mask_preds, size=(512, 512), mode="bicubic", align_corners=False, antialias=True)
+def _infer_3d_nifti(source: BinaryIO, prompts: List[str], **options) -> List[dict]:
+    import nibabel as nib
 
-        # Apply thresholding using object existence (slice-wise NMS)
-        # Implement a conservative post-process: sigmoid and mask by existence>threshold
-        mask_probs = mask_preds.sigmoid()
-        existence_probs = object_existence.sigmoid()
+    suffix = ".nii.gz" if source.read(2) == b"\x1f\x8b" else ".nii"
+    source.seek(0)
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / f"volume{suffix}"
+        with path.open("wb") as target:
+            shutil.copyfileobj(source, target)
+        image = nib.load(path)
+        if len(image.shape) != 3 or min(image.shape) <= 0 or math.prod(image.shape) > MAX_VOLUME_VOXELS:
+            raise HTTPException(422, "Expected a supported 3D NIfTI volume")
+        return _infer_3d_volume(image.get_fdata(dtype=np.float32), prompts, **options)
 
-        # Build volumetric masks per prompt
-        results_out = []
-        num_prompts = len(prompts)
-        for i, prompt in enumerate(prompts):
-            # Some checkpoints may return fewer queries than prompts; guard index
-            if i >= mask_probs.shape[0]:
-                break
-            probs_i = mask_probs[i]  # [D, H, W]
-            exist_i = existence_probs[i]  # [D]
-            # Gate slices by existence
-            keep = (exist_i > threshold).float().view(-1, 1, 1)
-            gated = probs_i * keep
 
-            # Recover original geometry
-            vol_mask_prob = gated.detach().cpu()
-            # Nearest upsample to padded size if needed is handled by process_output (expects int/binary)
-            vol_mask_bin = (vol_mask_prob > threshold).int()
-            vol_mask_np = process_output(vol_mask_bin, pad_width, padded_size, valid_axis)
-            heatmap_url: Optional[str] = None
-            if return_heatmap:
-                # Recover probability volume and persist as NPZ (uint8 0-255)
-                vol_prob_np = process_output(vol_mask_prob, pad_width, padded_size, valid_axis)
-                vol_prob_u8 = (np.clip(vol_prob_np, 0.0, 1.0) * 255.0).astype(np.uint8)
-                prob_id = next(tempfile._get_candidate_names())
-                prob_path = TMP_DIR / f"prob_{prob_id}.npz"
-                np.savez_compressed(str(prob_path), prob=vol_prob_u8)
-                heatmap_url = f"/files/{prob_path.name}"
-                _validate_heatmap_npz(prob_path)
+def _stack_dicom_series(source: BinaryIO) -> np.ndarray:
+    slices = []
+    geometry = None
+    with zipfile.ZipFile(source) as archive:
+        members = archive.infolist()
+        if len(members) > 4096 or sum(entry.file_size for entry in members) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "DICOM archive exceeds the import limit")
+        for entry in members:
+            if entry.is_dir() or Path(entry.filename).name.upper() == "DICOMDIR":
+                continue
+            with archive.open(entry) as stream:
+                if not entry.filename.lower().endswith((".dcm", ".dicom")):
+                    if stream.read(132)[128:] != b"DICM":
+                        continue
+                    stream.seek(0)
+                ds = pydicom.dcmread(stream)
+            if "PixelData" not in ds:
+                continue
+            if int(getattr(ds, "NumberOfFrames", 1)) != 1 or ds.SamplesPerPixel != 1:
+                raise HTTPException(422, "Expected single-frame grayscale slices")
+            if ds.Rows * ds.Columns * (len(slices) + 1) > MAX_VOLUME_VOXELS:
+                raise HTTPException(413, "DICOM volume exceeds the import limit")
+            position = getattr(ds, "ImagePositionPatient", None)
+            orientation = tuple(getattr(ds, "ImageOrientationPatient", ()))
+            if position is not None and len(orientation) == 6:
+                normal = np.cross(orientation[:3], orientation[3:])
+                order = float(np.dot(position, normal))
+                order_by = "position"
+            elif "SliceLocation" in ds:
+                order, order_by = float(ds.SliceLocation), "location"
+            elif "InstanceNumber" in ds:
+                order, order_by = float(ds.InstanceNumber), "instance"
+            else:
+                raise HTTPException(422, "Missing DICOM slice ordering")
+            current = (ds.StudyInstanceUID, ds.SeriesInstanceUID, ds.Rows, ds.Columns,
+                       orientation, tuple(getattr(ds, "PixelSpacing", ())), order_by)
+            if geometry is not None and geometry != current:
+                raise HTTPException(422, "Expected one DICOM series with consistent geometry")
+            geometry = current
+            pixels = ds.pixel_array.astype(np.float32)
+            pixels *= float(getattr(ds, "RescaleSlope", 1.0))
+            pixels += float(getattr(ds, "RescaleIntercept", 0.0))
+            slices.append((order, pixels))
+    if not slices or len({order for order, _ in slices if math.isfinite(order)}) != len(slices):
+        raise HTTPException(422, "Expected uniquely ordered DICOM slices")
+    slices.sort(key=lambda item: item[0])
+    return np.stack([pixels for _, pixels in slices])
 
-            # Confidences
-            presence_conf = float(exist_i.max().item())
-            mask_conf = float(vol_mask_prob[vol_mask_bin > 0].mean().item()) if (vol_mask_bin > 0).any() else 0.0
 
-            # Persist as NPZ
-            file_id = next(tempfile._get_candidate_names())
-            out_path = TMP_DIR / f"seg_{file_id}.npz"
-            np.savez_compressed(str(out_path), seg=vol_mask_np.astype(np.uint8))
+def _infer_3d_dicom_zip(source: BinaryIO, prompts: List[str], **options) -> List[dict]:
+    return _infer_3d_volume(_stack_dicom_series(source), prompts, **options)
 
-            result_entry = {
-                "prompt": prompt,
-                "description": prompt,
-                "presence_confidence": presence_conf,
-                "mask_confidence": mask_conf,
-                "mask_format": "npz",
-                "mask_shape": list(vol_mask_np.shape),
-                "mask_url": f"/files/{out_path.name}",
-            }
-            if heatmap_url:
-                result_entry["heatmap_url"] = heatmap_url
-            results_out.append(result_entry)
 
-        return results_out
-    finally:
+def _read_prompts(prompts: list[str] | None = Form(None),
+                  query: list[str] | None = Query(None, alias="prompts")) -> list[str]:
+    if prompts and query:
+        raise HTTPException(400, "Supply prompts in the form or query, not both")
+    values = [value.strip() for value in (prompts or query or []) if value.strip()]
+    if not values:
+        raise HTTPException(400, "No prompts provided")
+    return values
+
+
+async def _predict(function, label: str, file: UploadFile, prompts: list[str], **options):
+    if file.size == 0:
+        raise HTTPException(400, "Empty image upload")
+    if file.size is not None and file.size > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "File exceeds the import limit")
+    # Both shared models mutate inference state. Keep the event loop free while they run.
+    async with _inference_lock:
         try:
-            os.unlink(tmp_path)
+            results = await run_in_threadpool(function, file.file, prompts, **options)
+        except HTTPException:
+            raise
         except Exception:
-            pass
+            raise HTTPException(500, f"{label} inference failed") from None
+    return {"status": "success", "results": results}
 
 
 @router.post("/predict-2d", response_model=Predict2DResponse)
-async def predict_2d(
-    file: UploadFile = File(...),
-    prompts: Optional[List[str]] = Query(None),
-    return_heatmap: bool = Query(False),
-    threshold: float = Query(0.5),
-):
-    if prompts is None or len(prompts) == 0:
-        raise HTTPException(status_code=400, detail="No prompts provided")
-    contents = await file.read()
-    try:
-        results = _infer_2d(contents, file.filename, prompts, return_heatmap=return_heatmap, threshold=threshold)
-        return {"status": "success", "results": results}
-    except Exception:
-        raise HTTPException(status_code=500, detail="2D inference failed") from None
+async def predict_2d(file: UploadFile = File(...), prompts: list[str] = Depends(_read_prompts),
+                     return_heatmap: bool = Query(False), threshold: float = Query(0.5, ge=0, le=1)):
+    return await _predict(_infer_2d, "2D", file, prompts, filename=file.filename or "",
+                          threshold=threshold, return_heatmap=return_heatmap)
 
 
 @router.post("/predict-3d-nifti", response_model=Predict3DResponse)
-async def predict_3d_nifti(
-    file: UploadFile = File(...),
-    prompts: Optional[List[str]] = Query(None),
-    threshold: float = Query(0.5),
-    return_heatmap: bool = Query(False),
-    slice_batch_size: Optional[int] = Query(None, description="Override slice batch size; auto if omitted"),
-):
-    name_lower = file.filename.lower()
-    if not (name_lower.endswith('.nii') or name_lower.endswith('.nii.gz')):
-        raise HTTPException(status_code=400, detail="Expected a NIfTI file (.nii or .nii.gz)")
-    if prompts is None or len(prompts) == 0:
-        raise HTTPException(status_code=400, detail="No prompts provided")
-    contents = await file.read()
-    try:
-        results = _infer_3d_nifti(contents, prompts, threshold=threshold, return_heatmap=return_heatmap, slice_batch_size=slice_batch_size)
-        return {"status": "success", "results": results}
-    except Exception:
-        raise HTTPException(status_code=500, detail="3D NIfTI inference failed") from None
-
-
-def _stack_dicom_series_from_dir(root_dir: Path) -> np.ndarray:
-    """Read a directory tree, collect DICOM slices, sort, and stack to a 3D volume.
-
-    Returns volume as numpy array with shape [D, H, W].
-    """
-    dicom_files = []
-    for dirpath, _, filenames in os.walk(root_dir):
-        for fn in filenames:
-            if fn.lower().endswith((".dcm", ".dicom")):
-                dicom_files.append(Path(dirpath) / fn)
-    if not dicom_files:
-        raise ValueError("No DICOM files found in archive")
-
-    robust_slices = []
-    fallback_slices = []
-    reference_ipp = None
-    reference_normal = None
-
-    for p in dicom_files:
-        try:
-            ds = pydicom.dcmread(str(p), stop_before_pixels=False)
-            arr = ds.pixel_array.astype(float)
-            slope = getattr(ds, "RescaleSlope", 1.0)
-            intercept = getattr(ds, "RescaleIntercept", 0.0)
-            arr = arr * slope + intercept
-
-            ipp = getattr(ds, "ImagePositionPatient", None)
-            iop = getattr(ds, "ImageOrientationPatient", None)
-            ins = getattr(ds, "InstanceNumber", None)
-            sl = getattr(ds, "SliceLocation", None)
-
-            if ipp is not None and iop is not None and len(ipp) == 3 and len(iop) == 6:
-                ipp_vec = np.array(ipp, dtype=float)
-                row = np.array(iop[:3], dtype=float)
-                col = np.array(iop[3:], dtype=float)
-                normal = np.cross(row, col)
-                if reference_ipp is None:
-                    reference_ipp = ipp_vec
-                    reference_normal = normal
-                ref_n = reference_normal if reference_normal is not None else normal
-                ref_ipp = reference_ipp if reference_ipp is not None else ipp_vec
-                dist = float(np.dot(ipp_vec - ref_ipp, ref_n))
-                robust_slices.append((dist, arr))
-            else:
-                if sl is not None:
-                    key = float(sl)
-                elif ins is not None:
-                    key = float(ins)
-                else:
-                    key = 0.0
-                fallback_slices.append((key, arr))
-        except Exception:
-            continue
-
-    if not robust_slices and not fallback_slices:
-        raise ValueError("DICOM files present but none readable")
-
-    arrays = []
-    if robust_slices:
-        robust_slices.sort(key=lambda x: x[0])
-        arrays.extend([s[1] for s in robust_slices])
-    if fallback_slices:
-        fallback_slices.sort(key=lambda x: x[0])
-        arrays.extend([s[1] for s in fallback_slices])
-
-    # Ensure uniform shape
-    h = min(a.shape[0] for a in arrays)
-    w = min(a.shape[1] for a in arrays)
-    arrays_clipped = [a[:h, :w] for a in arrays]
-    vol = np.stack(arrays_clipped, axis=0)  # [D, H, W]
-    return vol
-
-
-def _infer_3d_dicom_zip(contents: bytes, prompts: List[str], threshold: float = 0.5, return_heatmap: bool = False, slice_batch_size: Optional[int] = None) -> List[dict]:
-    import torch
-    from utils import process_input, process_output
-
-    model = _init_model_3d()
-    device = next(model.parameters()).device
-
-    # Extract ZIP to temp dir
-    with tempfile.TemporaryDirectory() as tmpdir:
-        zippath = Path(tmpdir) / "in.zip"
-        with open(zippath, "wb") as f:
-            f.write(contents)
-        with zipfile.ZipFile(zippath, 'r') as zip_ref:
-            zip_ref.extractall(tmpdir)
-
-        root = Path(tmpdir)
-        vol = _stack_dicom_series_from_dir(root)
-
-        # Process to model input
-        imgs, pad_width, padded_size, valid_axis = process_input(vol, 512)
-        imgs = imgs.to(device).int()
-
-        text = "[SEP]".join(prompts)
-        input_tensor = {"image": imgs.unsqueeze(0), "text": [text]}
-
-        with torch.no_grad():
-            sbs = _effective_slice_batch_size(slice_batch_size)
-            output = model(input_tensor, mode="eval", slice_batch_size=sbs)
-
-        mask_preds = output["predictions"]["pred_gmasks"]
-        object_existence = output["predictions"]["object_existence"]
-
-        mask_preds = torch.nn.functional.interpolate(mask_preds, size=(512, 512), mode="bicubic", align_corners=False, antialias=True)
-        mask_probs = mask_preds.sigmoid()
-        existence_probs = object_existence.sigmoid()
-
-        results_out = []
-        for i, prompt in enumerate(prompts):
-            if i >= mask_probs.shape[0]:
-                break
-            probs_i = mask_probs[i]
-            exist_i = existence_probs[i]
-            keep = (exist_i > threshold).float().view(-1, 1, 1)
-            gated = probs_i * keep
-
-            vol_mask_bin = (gated > threshold).int().cpu()
-            vol_mask_np = process_output(vol_mask_bin, pad_width, padded_size, valid_axis)
-            heatmap_url: Optional[str] = None
-            if return_heatmap:
-                vol_prob_np = process_output(gated.detach().cpu(), pad_width, padded_size, valid_axis)
-                vol_prob_u8 = (np.clip(vol_prob_np, 0.0, 1.0) * 255.0).astype(np.uint8)
-                prob_id = next(tempfile._get_candidate_names())
-                prob_path = TMP_DIR / f"prob_{prob_id}.npz"
-                np.savez_compressed(str(prob_path), prob=vol_prob_u8)
-                heatmap_url = f"/files/{prob_path.name}"
-                _validate_heatmap_npz(prob_path)
-
-            presence_conf = float(exist_i.max().item())
-            mask_conf = float(gated[vol_mask_bin > 0].mean().item()) if (vol_mask_bin > 0).any() else 0.0
-
-            file_id = next(tempfile._get_candidate_names())
-            out_path = TMP_DIR / f"seg_{file_id}.npz"
-            np.savez_compressed(str(out_path), seg=vol_mask_np.astype(np.uint8))
-
-            result_entry = {
-                "prompt": prompt,
-                "description": prompt,
-                "presence_confidence": presence_conf,
-                "mask_confidence": mask_conf,
-                "mask_format": "npz",
-                "mask_shape": list(vol_mask_np.shape),
-                "mask_url": f"/files/{out_path.name}",
-            }
-            if heatmap_url:
-                result_entry["heatmap_url"] = heatmap_url
-            results_out.append(result_entry)
-        return results_out
+async def predict_3d_nifti(file: UploadFile = File(...), prompts: list[str] = Depends(_read_prompts),
+                           threshold: float = Query(0.5, ge=0, le=1), return_heatmap: bool = Query(False),
+                           slice_batch_size: int | None = Query(None, gt=0)):
+    if not (file.filename or "").lower().endswith((".nii", ".nii.gz")):
+        raise HTTPException(400, "Expected a NIfTI file (.nii or .nii.gz)")
+    return await _predict(_infer_3d_nifti, "3D NIfTI", file, prompts, threshold=threshold,
+                          return_heatmap=return_heatmap, slice_batch_size=slice_batch_size)
 
 
 @router.post("/predict-3d-dicom", response_model=Predict3DResponse)
-async def predict_3d_dicom(
-    file: UploadFile = File(...),
-    prompts: Optional[List[str]] = Query(None),
-    threshold: float = Query(0.5),
-    return_heatmap: bool = Query(False),
-    slice_batch_size: Optional[int] = Query(None, description="Override slice batch size; auto if omitted"),
-):
-    name_lower = file.filename.lower()
-    if not name_lower.endswith('.zip'):
-        raise HTTPException(status_code=400, detail="Expected a ZIP containing a DICOM series (with or without DICOMDIR)")
-    if prompts is None or len(prompts) == 0:
-        raise HTTPException(status_code=400, detail="No prompts provided")
-    contents = await file.read()
-    try:
-        results = _infer_3d_dicom_zip(contents, prompts, threshold=threshold, return_heatmap=return_heatmap, slice_batch_size=slice_batch_size)
-        return {"status": "success", "results": results}
-    except Exception:
-        raise HTTPException(status_code=500, detail="3D DICOM inference failed") from None
+async def predict_3d_dicom(file: UploadFile = File(...), prompts: list[str] = Depends(_read_prompts),
+                           threshold: float = Query(0.5, ge=0, le=1), return_heatmap: bool = Query(False),
+                           slice_batch_size: int | None = Query(None, gt=0)):
+    if not (file.filename or "").lower().endswith(".zip"):
+        raise HTTPException(400, "Expected a ZIP containing a DICOM series")
+    return await _predict(_infer_3d_dicom_zip, "3D DICOM", file, prompts, threshold=threshold,
+                          return_heatmap=return_heatmap, slice_batch_size=slice_batch_size)
 
 
 @router.get("/health")
-async def health() -> dict:
+def health() -> dict:
     try:
         import torch
-    except ImportError:
+    except (ImportError, OSError):
         raise HTTPException(status_code=503, detail="Inference runtime unavailable") from None
     gpu = torch.cuda.is_available()
     return {"status": "healthy", "gpu_available": gpu}
 
 
-
-@router.get("/fetch-npz")
-async def fetch_npz(name: str = Query(..., description="Filename under temp dir, e.g., seg_xxx.npz or prob_xxx.npz"), key: str = Query("seg")):
-    """Return NPZ content (under TMP_DIR) as JSON: shape, dtype, and base64 bytes.
-
-    Security: limits to filenames within TMP_DIR and .npz extension.
-    """
-    if not name.endswith(".npz"):
+def _artifact(name: str) -> Path:
+    if not name.endswith(".npz") or "\x00" in name:
         raise HTTPException(status_code=400, detail="Expected .npz filename")
-    # prevent path traversal
+    if name != Path(name).name or (TMP_DIR / name).is_symlink():
+        raise HTTPException(403, "Access denied")
     npz_path = TMP_DIR / name
     try:
         npz_path = npz_path.resolve()
@@ -629,9 +534,20 @@ async def fetch_npz(name: str = Query(..., description="Filename under temp dir,
         raise HTTPException(status_code=400, detail="Invalid path")
     if npz_path.parent != TMP_DIR.resolve():
         raise HTTPException(status_code=403, detail="Access denied")
-    if not npz_path.exists():
+    if not npz_path.is_file():
         raise HTTPException(status_code=404, detail="File not found")
+    return npz_path
 
+
+@router.get("/files/{name}")
+async def download_npz(name: str):
+    return FileResponse(_artifact(name), media_type="application/octet-stream", filename=name,
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/fetch-npz")
+def fetch_npz(name: str, key: str = "seg"):
+    npz_path = _artifact(name)
     try:
         with np.load(npz_path, allow_pickle=False) as data:
             if key not in data.files:

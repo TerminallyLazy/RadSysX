@@ -62,3 +62,28 @@ assert module['process_query'].__module__ == 'radsysx'
         timeout=30, capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_nifti_uploads_preserve_shape_and_values_without_a_model(tmp_path, monkeypatch):
+    import nibabel as nib
+    import numpy as np
+    from backend import biomedparse_api, server
+
+    volumes = []
+
+    def synthetic(volume, prompts, **options):
+        assert prompts == ["synthetic"]
+        volumes.append(volume)
+        return []
+
+    monkeypatch.setattr(biomedparse_api, "_infer_3d_volume", synthetic)
+    client = TestClient(server.app)
+    values = np.arange(24, dtype=np.int16).reshape(2, 3, 4)
+    for name in ("test.nii", "test.nii.gz"):
+        target = tmp_path / name
+        nib.save(nib.Nifti1Image(values, np.eye(4)), target)
+        response = client.post("/api/biomedparse/v1/predict-3d-nifti",
+                               files={"file": (name, target.read_bytes())}, data={"prompts": "synthetic"})
+        assert response.status_code == 200
+        np.testing.assert_array_equal(volumes[-1], values)
+        assert volumes[-1].dtype == np.float32

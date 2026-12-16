@@ -6,7 +6,7 @@ Tests the BiomedParse API with sample NIfTI and 2D image files.
 
 import os
 import sys
-import requests
+import httpx
 from pathlib import Path
 
 # Configuration
@@ -43,23 +43,23 @@ def check_backend():
     """Check if the backend server is running."""
     print_header("Checking Backend Server")
     try:
-        response = requests.get(f"{BACKEND_URL}/api/biomedparse/v1/health", timeout=5)
-        if response.ok:
+        response = httpx.get(f"{BACKEND_URL}/api/biomedparse/v1/health", timeout=5)
+        if response.is_success:
             data = response.json()
-            print_success(f"Backend server is running at {BACKEND_URL}")
+            print_success("Backend server is running")
             print_info(f"Status: {data.get('status', 'unknown')}")
             print_info(f"GPU Available: {data.get('gpu_available', False)}")
             return True
         else:
             print_error(f"Backend returned status code: {response.status_code}")
             return False
-    except requests.ConnectionError:
-        print_error(f"Cannot connect to backend at {BACKEND_URL}")
+    except httpx.ConnectError:
+        print_error("Cannot connect to backend")
         print_warning("Make sure the backend server is running:")
         print_warning("  uvicorn backend.server:app --reload --port 8000")
         return False
-    except Exception as e:
-        print_error(f"Error checking backend: {e}")
+    except (httpx.HTTPError, OSError, ValueError, KeyError):
+        print_error("Error checking backend")
         return False
 
 def test_2d_analysis():
@@ -76,7 +76,6 @@ def test_2d_analysis():
         return False
 
     test_image = test_images[0]
-    print_info(f"Using test image: {test_image.name}")
 
     # Prepare the request
     url = f"{BACKEND_URL}/api/biomedparse/v1/predict-2d"
@@ -95,18 +94,13 @@ def test_2d_analysis():
 
     print_info(f"Prompts: {', '.join(prompts)}")
 
-    files = {"file": open(test_image, "rb")}
-
-    # Add prompts as form data
-    data = {}
-    for i, prompt in enumerate(prompts):
-        data[f"prompts"] = prompt
-
     try:
         print_info("Sending request to backend...")
-        response = requests.post(url, params=params, files=files, data={"prompts": prompts}, timeout=60)
+        with test_image.open("rb") as stream:
+            response = httpx.post(url, params=params, files={"file": stream},
+                                  data={"prompts": prompts}, timeout=60)
 
-        if response.ok:
+        if response.is_success:
             result = response.json()
             print_success("2D analysis completed successfully!")
             print_info(f"Results: {len(result.get('results', []))} segmentations")
@@ -115,10 +109,9 @@ def test_2d_analysis():
             return True
         else:
             print_error(f"Analysis failed with status {response.status_code}")
-            print_error(f"Response: {response.text[:200]}")
             return False
-    except Exception as e:
-        print_error(f"Error during 2D analysis: {e}")
+    except (httpx.HTTPError, OSError, ValueError, KeyError):
+        print_error("Error during 2D analysis")
         return False
 
 def test_3d_analysis():
@@ -135,7 +128,7 @@ def test_3d_analysis():
     # Use the smallest file for faster testing
     test_file = test_files[0]
     file_size_mb = test_file.stat().st_size / (1024 * 1024)
-    print_info(f"Using test file: {test_file.name} ({file_size_mb:.1f} MB)")
+    print_info(f"Test file size: {file_size_mb:.1f} MB")
 
     if file_size_mb > 100:
         print_warning(f"File is large ({file_size_mb:.1f} MB) - this may take a while...")
@@ -159,38 +152,32 @@ def test_3d_analysis():
 
     print_info(f"Prompts: {', '.join(prompts)}")
 
-    files = {"file": open(test_file, "rb")}
-
     try:
         print_info("Sending request to backend (this may take a while for large volumes)...")
-        response = requests.post(url, params=params, files=files, data={"prompts": prompts}, timeout=300)
+        with test_file.open("rb") as stream:
+            response = httpx.post(url, params=params, files={"file": stream},
+                                  data={"prompts": prompts}, timeout=300)
 
-        if response.ok:
+        if response.is_success:
             result = response.json()
             print_success("3D analysis completed successfully!")
             print_info(f"Results: {len(result.get('results', []))} segmentations")
             for i, res in enumerate(result.get("results", [])):
                 print_info(f"  [{i+1}] Prompt: '{res['prompt']}' | Shape: {res['mask_shape']} | Confidence: {res['presence_confidence']:.2%}")
-                print_info(f"      Mask URL: {res['mask_url']}")
-                if res.get('heatmap_url'):
-                    print_info(f"      Heatmap URL: {res['heatmap_url']}")
             return True
         else:
             print_error(f"Analysis failed with status {response.status_code}")
-            print_error(f"Response: {response.text[:500]}")
             return False
-    except requests.Timeout:
+    except httpx.TimeoutException:
         print_error("Request timed out - the file may be too large or processing is slow")
         print_warning("Try with a smaller file or increase the timeout")
         return False
-    except Exception as e:
-        print_error(f"Error during 3D analysis: {e}")
+    except (httpx.HTTPError, OSError, ValueError, KeyError):
+        print_error("Error during 3D analysis")
         return False
 
 def main():
     print(f"{Colors.BOLD}BiomedParse Test Suite{Colors.RESET}")
-    print(f"Backend URL: {BACKEND_URL}")
-    print(f"Test Data: {TEST_DATA_DIR}")
 
     # Check prerequisites
     if not TEST_DATA_DIR.exists():

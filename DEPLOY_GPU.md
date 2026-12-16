@@ -1,148 +1,34 @@
-# BiomedParse Backend — GPU Cloud Deployment Guide
+# BioMedParse research runtime
 
-This document describes how to deploy the RadSysX BiomedParse backend on a cloud VM with NVIDIA GPU.
+The optional research API accepts synthetic or deidentified images. Keep it on loopback or behind a private authenticated gateway. It has no clinical session checks and does not write results to the clinical archive.
 
-## Overview
-- Framework: FastAPI (Python)
-- GPU: NVIDIA CUDA runtime (Docker-based)
-- Inference: BiomedParse v2 (3D-enabled) via `backend/server.py` and `backend/biomedparse_api.py`
-- API base path: `/api/biomedparse/v1`
-- Static artifacts: `/files/*` -> `backend/tmp/biomedparse`
+## Prepare a research host
 
-## Prerequisites
-- A cloud VM with an NVIDIA GPU (e.g., 12 GB VRAM or more recommended).
-- SSH access to the VM.
-- Docker installed.
-- NVIDIA Container Toolkit installed for GPU inside Docker.
-- The BiomedParse 3D checkpoint file available on the VM (path used by `BP3D_CKPT`).
-
-References:
-- NVIDIA Container Toolkit installation: `https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html`
-- Docker installation: `https://docs.docker.com/get-docker/`
-
-## Quickstart (Docker + GPU)
-1. SSH into your VM.
-2. Clone the repository:
+1. Start with the Python 3.12 research environment in [README.md](README.md). The research manifest supplies the web server, NumPy, Pillow, pydicom and NiBabel. It does not install GPU drivers, PyTorch, model code or weights.
+2. Place the operator-approved BioMedParse checkout at `BiomedParse-2/` in the repository root. Follow its installation guide for a matching CUDA, PyTorch, torchvision and model dependency set. Run `.venv-research/bin/python -m pip check` after installing the model dependencies. Keep this environment separate from the desktop AI runtime.
+3. For 2D inference, the checkout must provide `configs/biomedparse_inference.yaml`, `modeling` and `utilities`. The loader requests `hf_hub:microsoft/BiomedParse` on first use, which can require network access. For 3D inference, supply the matching Hydra configuration `configs/biomedparse_3D.yaml`, preprocessing utilities and a trusted checkpoint.
+4. Check the GPU on the target host with `nvidia-smi`. Set the absolute checkpoint path and run the research service from the repository root.
 
 ```bash
-git clone https://github.com/<your-org-or-user>/RadSysX.git
-cd RadSysX
+export RADSYSX_APP_MODE=research
+export BP3D_CKPT=/opt/weights/biomedparse_3D_AllData_MultiView_edge.ckpt
+.venv-research/bin/python -m uvicorn backend.server:app --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
-3. Place your 3D checkpoint on the VM and note the absolute path. For example:
+For a remote GPU host, forward the port from a trusted workstation using `ssh -N -L 8000:127.0.0.1:8000 user@gpu-host`. The clinical Compose stack does not install or activate this service.
+
+## Verify the API
 
 ```bash
-mkdir -p /opt/weights
-cp /path/to/biomedparse_3D_AllData_MultiView_edge.ckpt /opt/weights/
+base=http://127.0.0.1:8000/api/biomedparse/v1
+curl -fsS "$base/health"
+curl -fsS -F 'file=@synthetic.png' -F 'prompts=liver' "$base/predict-2d?threshold=0.5"
+curl -fsS -F 'file=@synthetic.nii.gz' -F 'prompts=liver' "$base/predict-3d-nifti?return_heatmap=true"
+curl -fsS -F 'file=@synthetic.zip' -F 'prompts=liver' "$base/predict-3d-dicom"
 ```
 
-4. Build the GPU image:
-
-```bash
-docker build -t radsysx-backend:gpu -f backend/Dockerfile .
-```
-
-5. Start the container with GPU access (mapping weights into the container) and environment variables:
-
-```bash
-docker run --gpus all -p 8000:8000 \
-  -e BP3D_CKPT=/weights/biomedparse_3D_AllData_MultiView_edge.ckpt \
-  -e BP_TMP_TTL=7200 -e BP_TMP_SWEEP=1800 -e BP_VALIDATE_HEATMAP=1 \
-  -v /opt/weights:/weights \
-  radsysx-backend:gpu
-```
-
-6. Verify the service:
-
-```bash
-curl http://<VM_IP>:8000/api/biomedparse/v1/health
-```
-
-If you see `{ "status": "healthy", "gpu_available": true }`, the API is up with GPU.
-
-7. Open interactive docs in a browser:
-
-```text
-http://<VM_IP>:8000/docs
-```
-
-## Endpoints (Smoke Tests)
-- Health:
-
-```bash
-curl -s http://<VM_IP>:8000/api/biomedparse/v1/health | jq .
-```
-
-- 2D predict example (PNG/JPG):
-
-```bash
-curl -s -X POST \
-  -F "file=@/path/to/example.png" \
-  -F "prompts=liver" \
-  "http://<VM_IP>:8000/api/biomedparse/v1/predict-2d?threshold=0.5&return_heatmap=true" | jq .
-```
-
-- 3D predict (NIfTI):
-
-```bash
-curl -s -X POST \
-  -F "file=@/path/to/volume.nii.gz" \
-  -F "prompts=liver" \
-  "http://<VM_IP>:8000/api/biomedparse/v1/predict-3d-nifti?return_heatmap=true" | jq .
-```
-
-- Fetch NPZ artifacts (for debugging):
-
-```bash
-curl -s "http://<VM_IP>:8000/api/biomedparse/v1/fetch-npz?name=seg_XXXX.npz&key=seg" | jq .
-curl -s "http://<VM_IP>:8000/api/biomedparse/v1/fetch-npz?name=prob_YYYY.npz&key=prob" | jq .
-```
-
-## Environment Variables
-Set these in your `.env` or pass with `-e` in `docker run`.
-
-```ini
-# Required: absolute path inside the CONTAINER to the 3D checkpoint
-BP3D_CKPT=/weights/biomedparse_3D_AllData_MultiView_edge.ckpt
-
-# Transient artifact TTL and sweep (seconds)
-BP_TMP_TTL=7200
-BP_TMP_SWEEP=1800
-
-# Validate that heatmap NPZ contains key 'prob' as uint8 (1=on, 0=off)
-BP_VALIDATE_HEATMAP=1
-
-# Optional: force slice batch size; otherwise auto‑tuned by available VRAM
-#BP_SLICE_BATCH_SIZE=4
-```
-
-Notes:
-- Temp files are saved under `backend/tmp/biomedparse` and served via `/files/*`.
-- The cleanup daemon purges `.npz` artifacts older than `BP_TMP_TTL` every `BP_TMP_SWEEP` seconds.
-- When using Docker, prefer a plain `.env` file (not `.env.local`). Load it with `--env-file .env` or map individual variables with `-e` flags.
-- Ensure your cloud firewall/security groups open TCP port `8000` to authorized client IPs only (and any other ports you expose). On the VM itself, allow the same in the OS firewall if enabled.
-
-## Without Docker (not recommended for production)
-1. Install Python 3.10+, CUDA drivers, and a CUDA-enabled PyTorch.
-2. Install dependencies:
-
-```bash
-pip install fastapi uvicorn[standard] python-multipart pydantic numpy pillow nibabel pydicom hydra-core omegaconf python-dotenv
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
-```
-
-3. Export environment variables (see the section above) and run the API:
-
-```bash
-uvicorn backend.server:app --host 0.0.0.0 --port 8000
-```
-
-## Tuning & Troubleshooting
-- Out-of-memory (OOM): lower `BP_SLICE_BATCH_SIZE` or pass `?slice_batch_size=...` on 3D endpoints.
-- GPU not detected: verify `nvidia-smi` on the host and that the container runs with `--gpus all`.
-- Missing checkpoint: ensure `BP3D_CKPT` points to a readable file inside the container (mount it with `-v`).
-- Heatmap NPZ validation errors: set `BP_VALIDATE_HEATMAP=1` (default) and ensure the artifact contains `prob` (uint8).
-- CORS: the server currently allows all origins; restrict in production (edit `backend/server.py`).
-- Security: only expose port 8000 to authorized IPs; consider a reverse proxy with auth for internet-facing deployments.
-
-
+- A 404 can mean that the mode is governed or the image dependencies are absent. A 503 on health means the PyTorch runtime is unavailable. Health reports CUDA availability only. Verify each model with its own inference request.
+- Repeat the form field `prompts` once per prompt. Legacy clients may pass repeated query values instead. Use the form to keep prompt text out of URLs. Use `threshold` between 0 and 1 and a positive `slice_batch_size` to override the automatic 3D batch size. Lower `BP_SLICE_BATCH_SIZE` if device memory is limited.
+- The API accepts up to 1 GiB per upload. The expanded ZIP limit is also 1 GiB with at most 4,096 entries. Supply one consistently ordered series of single-frame grayscale slices. The 3D input limit is 268,435,456 voxels. NIfTI accepts both `.nii` and `.nii.gz`.
+- 3D masks and optional probability maps are generated under `backend/tmp/biomedparse/`. The result links point to `/api/biomedparse/v1/files/{name}`. The viewer reads them through `GET /api/biomedparse/v1/fetch-npz?name={name}&key=seg` or `key=prob`. Treat result URLs as private. Heatmap validation is on by default. Arrange private storage and retention on the research host. The server does not automatically purge these files.
+- The optional [smoke script](test-biomedparse.py) reads local samples from `test-data/2d/` and `test-data/nifti/`. Run it against a prepared model service only with approved synthetic files. The offline test suite uses synthetic inputs and substitutes the model.

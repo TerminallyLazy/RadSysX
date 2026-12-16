@@ -44,7 +44,8 @@ def test_governed_modes_register_only_governed_routes(monkeypatch, tmp_path, mod
     paths = governed.app.openapi()["paths"]
     assert "/api/worklist" in paths and "/api/ai/sidebar/sessions" in paths
     legacy = {"/process", "/stream", "/tools", "/execute_tool", "/chat", "/chat/stream",
-              "/mcp/toggle", "/mcp/status", "/mcp/install", "/fhir/tool"}
+              "/mcp/toggle", "/mcp/status", "/mcp/install", "/fhir/tool", "/api/biomedparse/v1/predict-2d",
+              "/api/biomedparse/v1/files/{name}", "/api/biomedparse/v1/fetch-npz"}
     assert legacy <= server.app.openapi()["paths"].keys()
     assert legacy.isdisjoint(paths)
     with TestClient(governed.app) as client:

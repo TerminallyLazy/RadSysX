@@ -151,7 +151,7 @@ The repo still supports:
 
 Research-only imaging/AI experimentation still includes:
 
-- BiomedParse-oriented APIs in `backend/biomedparse_api.py`
+- BiomedParse-oriented APIs in `backend/biomedparse_api.py` (see the [research GPU runbook](DEPLOY_GPU.md) for supported formats, model prerequisites and offline checks)
 - prototype imaging upload/analyze routes in the Next.js research surface
 - legacy viewer components kept for experimentation and parity work, not as the clinical viewer target
 
