@@ -62,6 +62,8 @@ The local QA persona can read studies, reports and audit events. The two radiolo
 
 A launch belongs to its issuing user and role. If supplied, `requestedScopes` must include `study.read` and be a subset of the signed session permissions. Signatures, permissions and expiry are checked again at resolution. Reports stay attached to their original studies.
 
+The OHIF workspace keeps unsaved report edits in memory for the current launch while you refresh or switch panels. Closing the page loses unsaved edits. When updating a draft, send its original `reportId` and `updatedAt` as `expectedUpdatedAt`. HTTP 409 means the report cannot be updated. Review the saved version before discarding local edits. Final and amended records stay unchanged. Omit both fields to start a new report.
+
 Use `POST /api/derived-results` for reference registration only. It records `REGISTER_DERIVED` and does not upload bytes. For SR or SEG files, the backend validates the DICOM study, series, storage class and SOP instance before sending the files to the configured archive. The endpoint returns HTTP 503 if storage is unconfigured. Check `result.stored` and `result.warnings` for each batch. Only archive-confirmed instances appear as `STORE_SR` or `STORE_SEG` with retrievable WADO paths. If confirmation or local registration fails, check the archive before retrying.
 
 ## FHIR Viewer

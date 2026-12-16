@@ -32,126 +32,123 @@
     },
   ];
 
+  // OHIF can unmount the panel when switching tabs. Never carry a draft to another launch.
+  const drafts = new WeakMap();
+  class WorkspaceError extends Error {}
+
   class RadSysXWorkspacePanel extends HTMLElement {
     connectedCallback() {
-      if (this.dataset.connected === "true") {
-        return;
-      }
-
-      this.dataset.connected = "true";
+      const launch = window.__RADSYSX_LAUNCH__;
+      if (this.state && this.state.launch === launch) return;
       this.classList.add("radsysx-panel-root");
       this.state = {
+        launch,
         workspace: /** @type {StudyWorkspace | null} */ (null),
         message: /** @type {string | null} */ (null),
         error: /** @type {string | null} */ (null),
-        loading: true,
-        draftFindings: "",
-        draftImpression: "",
+        loading: false,
       };
-      this.render();
       window.__RADSYSX_CLEAN_VIEWER_URL__?.();
       void this.refreshWorkspace();
+    }
+
+    resolvedLaunch() {
+      const launch = /** @type {ImagingLaunchResolveResponse | undefined} */ (window.__RADSYSX_LAUNCH__);
+      return launch === this.state.launch ? launch : undefined;
     }
 
     latestReport() {
       return this.state.workspace?.reports?.[0] ?? null;
     }
 
-    hydrateDrafts() {
-      const report = this.latestReport();
-      if (!report) {
-        return;
+    get reportDraft() {
+      return drafts.get(this.resolvedLaunch());
+    }
+
+    setReportDraft(value) {
+      const launch = this.resolvedLaunch();
+      if (!launch?.context.scopes.includes("report.write") || !launch.viewerRuntime.featureFlags.reportPanel ||
+          !this.state.workspace || this.state.loading) return;
+      if (value) {
+        const base = this.reportDraft ? this.reportDraft.base : this.latestReport();
+        drafts.set(launch, { base, findings: value.findings, impression: value.impression });
+        this.querySelector("[data-unsaved]")?.removeAttribute("hidden");
+      } else {
+        drafts.delete(launch);
       }
-      this.state.draftFindings = report.findingsSummary ?? "";
-      this.state.draftImpression = report.impression ?? "";
     }
 
-    resolvedLaunch() {
-      return /** @type {ImagingLaunchResolveResponse | undefined} */ (window.__RADSYSX_LAUNCH__);
-    }
-
-    featureFlags() {
-      return this.resolvedLaunch()?.viewerRuntime?.featureFlags ?? {};
-    }
-
-    async refreshWorkspace() {
+    async refreshWorkspace(action) {
+      const state = this.state;
       const resolved = this.resolvedLaunch();
+      if (state.loading) return;
       if (!resolved) {
-        this.state.loading = false;
-        this.state.error = "Viewer launch context is unavailable.";
         this.render();
         return;
       }
-
+      state.loading = true;
+      state.message = null;
+      state.error = null;
+      this.inert = true;
+      this.render();
       try {
-        this.state.loading = true;
-        this.render();
-        this.state.workspace = await requestJson(
+        if (action) state.message = await action();
+        if (this.resolvedLaunch() !== resolved) return;
+        const workspace = await requestJson(
           `/api/studies/${encodeURIComponent(resolved.context.studyInstanceUID)}/workspace`,
         );
-        this.hydrateDrafts();
-        this.state.error = null;
+        if (workspace.worklistRow?.studyInstanceUID !== resolved.context.studyInstanceUID) {
+          throw new WorkspaceError("Unable to verify the workspace study.");
+        }
+        state.workspace = workspace;
       } catch (error) {
-        this.state.error = error instanceof Error ? error.message : "Unable to load workspace.";
+        state.error = error instanceof WorkspaceError ? error.message : "The workspace request failed. Refresh to verify.";
       } finally {
-        this.state.loading = false;
-        this.render();
-        const loader = document.getElementById("radsysx-loader");
-        if (loader) {
-          loader.remove();
+        state.loading = false;
+        if (state === this.state) {
+          this.inert = false;
+          this.render();
+          document.getElementById("radsysx-loader")?.remove();
         }
       }
     }
 
     async saveReport(status) {
       const resolved = this.resolvedLaunch();
-      if (!resolved?.context.scopes?.includes("report.write")) {
-        return;
-      }
-
-      this.state.message = null;
-      this.state.error = null;
-      const findings = /** @type {HTMLTextAreaElement | null} */ (
-        this.querySelector("#radsysx-findings")
-      );
-      const impression = /** @type {HTMLTextAreaElement | null} */ (
-        this.querySelector("#radsysx-impression")
-      );
-      this.state.draftFindings = findings?.value ?? "";
-      this.state.draftImpression = impression?.value ?? "";
-
-      try {
-        const report = this.latestReport();
-        await requestJson("/api/reports/draft", {
+      if (!resolved?.context.scopes.includes("report.write") || !resolved.viewerRuntime.featureFlags.reportPanel ||
+          !this.state.workspace) return;
+      const draft = this.reportDraft;
+      const report = draft ? draft.base : this.latestReport();
+      const closed = report?.status === "final" || report?.status === "amended";
+      const state = this.state;
+      await this.refreshWorkspace(async () => {
+        if (draft && (report?.reportId !== this.latestReport()?.reportId || report?.updatedAt !== this.latestReport()?.updatedAt)) {
+          throw new WorkspaceError("The saved report changed. Copy local edits before discarding them to load the latest version.");
+        }
+        const saved = await requestJson("/api/reports/draft", {
           method: "POST",
           body: JSON.stringify({
-            reportId: report?.reportId,
+            reportId: closed ? undefined : report?.reportId,
+            expectedUpdatedAt: closed ? undefined : report?.updatedAt,
             studyInstanceUID: resolved.context.studyInstanceUID,
             status,
-            findingsSummary: this.state.draftFindings,
-            impression: this.state.draftImpression,
+            findingsSummary: draft?.findings ?? report?.findingsSummary ?? "",
+            impression: draft?.impression ?? report?.impression ?? "",
           }),
         });
-        this.state.message =
-          status === "final"
-            ? "Report finalized through the governed backend contract."
-            : "Draft report saved.";
-        await this.refreshWorkspace();
-      } catch (error) {
-        this.state.error = error instanceof Error ? error.message : "Unable to save the report.";
-        this.render();
-      }
+        if (saved.studyInstanceUID !== resolved.context.studyInstanceUID || !saved.reportId) {
+          throw new WorkspaceError("Report save was not confirmed. Refresh to verify.");
+        }
+        if (drafts.get(resolved) === draft) drafts.delete(resolved);
+        state.workspace.reports = [saved, ...state.workspace.reports.filter(item => item.reportId !== saved.reportId)];
+        return status === "final" ? "Report finalized." : "Draft report saved.";
+      });
     }
 
     async queueShadowTriage() {
       const resolved = this.resolvedLaunch();
-      if (!resolved) {
-        return;
-      }
-
-      this.state.message = null;
-      this.state.error = null;
-      try {
+      if (!resolved?.context.scopes.includes("ai.run") || !resolved.viewerRuntime.featureFlags.aiPanel) return;
+      await this.refreshWorkspace(async () => {
         await requestJson("/api/ai/jobs", {
           method: "POST",
           body: JSON.stringify({
@@ -163,96 +160,79 @@
             inputHash: `study:${resolved.context.studyInstanceUID}:shadow`,
           }),
         });
-        this.state.message = "Shadow triage queued.";
-        await this.refreshWorkspace();
-      } catch (error) {
-        this.state.error = error instanceof Error ? error.message : "Unable to queue AI job.";
-        this.render();
-      }
+        return "Shadow triage queued.";
+      });
     }
 
     async uploadDerived(objectType, storageClass, inputId) {
       const resolved = this.resolvedLaunch();
-      if (!resolved?.context.scopes?.includes("derived.write") || !this.featureFlags().derivedPanel) {
-        return;
-      }
-
-      this.state.message = null;
-      this.state.error = null;
+      if (!resolved?.context.scopes.includes("derived.write") || !resolved.viewerRuntime.featureFlags.derivedPanel) return;
       const input = /** @type {HTMLInputElement | null} */ (this.querySelector(`#${inputId}`));
       const file = input?.files?.[0];
-      if (!file) {
-        this.state.error = `Select a ${storageClass} DICOM file first.`;
-        this.render();
-        return;
-      }
-
-      const form = new FormData();
-      form.set("studyInstanceUID", resolved.context.studyInstanceUID);
-      form.set("objectType", objectType);
-      form.set("storageClass", storageClass);
-      form.set("metadata", JSON.stringify({ source: "radsysx-ohif-panel" }));
-      form.append("files", file, "derived.dcm");
-
-      try {
+      await this.refreshWorkspace(async () => {
+        if (!file) throw new WorkspaceError(`Select a ${storageClass} DICOM file first.`);
+        const form = new FormData();
+        form.set("studyInstanceUID", resolved.context.studyInstanceUID);
+        form.set("objectType", objectType);
+        form.set("storageClass", storageClass);
+        form.set("metadata", JSON.stringify({ source: "radsysx-ohif-panel" }));
+        form.append("files", file, "derived.dcm");
         const response = await fetch("/api/derived-results/stow", {
           method: "POST",
           body: form,
           credentials: "include",
-        });
-        if (!response.ok) {
-          this.state.error = response.status === 503
-            ? "DICOMweb storage is unavailable."
-            : response.status === 422
-              ? "Check the DICOM study, instance and storage type."
-              : `Storage was not confirmed (HTTP ${response.status}). Verify the archive before retrying.`;
-          this.render();
-          return;
+        }).catch(() => null);
+        if (!response?.ok) {
+          if (response?.status === 503) throw new WorkspaceError("DICOMweb storage is unavailable.");
+          if (response?.status === 422) throw new WorkspaceError("Check the DICOM study, instance and storage type.");
+          throw new WorkspaceError("Storage was not confirmed. Verify the archive before retrying.");
         }
-        const { result } = await response.json();
+        const { result } = await response.json().catch(() => ({}));
         if (!Array.isArray(result?.stored) || result.stored.length !== 1 || !result.stored[0]) {
-          throw new Error();
+          throw new WorkspaceError("Storage was not confirmed. Verify the archive before retrying.");
         }
-        this.state.message = result.warnings?.length
+        return result.warnings?.length
           ? `${storageClass} stored with a warning. Verify the instance in the archive.`
           : `${storageClass} storage confirmed by the archive.`;
-        await this.refreshWorkspace();
-      } catch {
-        this.state.error = "Storage was not confirmed. Verify the archive before retrying.";
-        this.render();
-      }
+      });
     }
 
     bindActions() {
-      this.querySelector("[data-action='refresh']")?.addEventListener("click", () => {
-        this.state.message = null;
-        void this.refreshWorkspace();
+      const findings = this.querySelector("#radsysx-findings");
+      const impression = this.querySelector("#radsysx-impression");
+      const edit = () => this.setReportDraft({ findings: findings.value, impression: impression.value });
+      findings?.addEventListener("input", edit);
+      impression?.addEventListener("input", edit);
+      const bind = (name, action) => this.querySelector(`[data-action='${name}']`)?.addEventListener("click", action);
+      bind("refresh", () => this.refreshWorkspace());
+      bind("discard-draft", () => {
+        if (window.confirm("Discard your unsaved report edits and load the saved version?")) {
+          this.setReportDraft(null);
+          void this.refreshWorkspace();
+        }
       });
-      this.querySelector("[data-action='save-draft']")?.addEventListener("click", () => {
-        void this.saveReport("draft");
-      });
-      this.querySelector("[data-action='finalize-report']")?.addEventListener("click", () => {
-        void this.saveReport("final");
-      });
-      this.querySelector("[data-action='queue-ai']")?.addEventListener("click", () => {
-        void this.queueShadowTriage();
-      });
-      this.querySelector("[data-action='upload-sr']")?.addEventListener("click", () => {
-        void this.uploadDerived("sr", "SR", "radsysx-upload-sr");
-      });
-      this.querySelector("[data-action='upload-seg']")?.addEventListener("click", () => {
-        void this.uploadDerived("seg", "SEG", "radsysx-upload-seg");
-      });
+      bind("save-draft", () => this.saveReport("draft"));
+      bind("finalize-report", () => this.saveReport("final"));
+      bind("queue-ai", () => this.queueShadowTriage());
+      bind("upload-sr", () => this.uploadDerived("sr", "SR", "radsysx-upload-sr"));
+      bind("upload-seg", () => this.uploadDerived("seg", "SEG", "radsysx-upload-seg"));
     }
 
     render() {
       const resolved = this.resolvedLaunch();
+      if (!resolved) {
+        this.textContent = "Viewer launch context is unavailable.";
+        return;
+      }
       const report = this.latestReport();
-      const canWriteReport = resolved?.context.scopes?.includes("report.write");
-      const flags = this.featureFlags();
+      const flags = resolved.viewerRuntime.featureFlags;
+      const scopes = resolved.context.scopes;
       const workspace = this.state.workspace;
+      const canWriteReport = workspace && scopes.includes("report.write");
+      const draft = canWriteReport && this.reportDraft;
+      const canQueue = flags.aiPanel && scopes.includes("ai.run");
+      const canUpload = flags.derivedPanel && scopes.includes("derived.write");
       const auditItems = workspace?.audit?.slice(0, 8) ?? [];
-
       this.innerHTML = `
         <div class="radsysx-panel-shell">
           <div class="radsysx-panel-header">
@@ -277,33 +257,40 @@
           }
           ${
             this.state.message
-              ? `<div class="radsysx-status radsysx-status-success">${escapeHtml(this.state.message)}</div>`
+              ? `<div class="radsysx-status radsysx-status-success" role="status">${escapeHtml(this.state.message)}</div>`
               : ""
           }
           ${
             this.state.error
-              ? `<div class="radsysx-status radsysx-status-error">${escapeHtml(this.state.error)}</div>`
+              ? `<div class="radsysx-status radsysx-status-error" role="alert">${escapeHtml(this.state.error)}</div>`
               : ""
           }
 
           ${
-            flags.reportPanel !== false
+            flags.reportPanel && scopes.includes("report.read")
               ? `
                 <section class="radsysx-section">
                   <div class="radsysx-section-title">Report</div>
                   <label class="radsysx-field">
                     <span>Findings</span>
-                    <textarea id="radsysx-findings" rows="5" ${canWriteReport ? "" : "readonly"}>${escapeHtml(this.state.draftFindings)}</textarea>
+                    <textarea id="radsysx-findings" rows="5" ${canWriteReport ? "" : "readonly"}>${escapeHtml(draft?.findings ?? report?.findingsSummary ?? "")}</textarea>
                   </label>
                   <label class="radsysx-field">
                     <span>Impression</span>
-                    <textarea id="radsysx-impression" rows="4" ${canWriteReport ? "" : "readonly"}>${escapeHtml(this.state.draftImpression)}</textarea>
+                    <textarea id="radsysx-impression" rows="4" ${canWriteReport ? "" : "readonly"}>${escapeHtml(draft?.impression ?? report?.impression ?? "")}</textarea>
                   </label>
                   ${canWriteReport ? `
                     <div class="radsysx-row">
                       <button class="radsysx-primary-button" data-action="save-draft" type="button">Save draft</button>
                       <button class="radsysx-ghost-button" data-action="finalize-report" type="button">Finalize</button>
                     </div>
+                    <div data-unsaved ${draft ? "" : "hidden"}>
+                      <div class="radsysx-caption" role="status">Unsaved local edits</div>
+                      <button class="radsysx-ghost-button" data-action="discard-draft" type="button">Discard local edits</button>
+                    </div>
+                    ${["final", "amended"].includes(report?.status)
+                      ? '<div class="radsysx-caption">Saving creates a new report. The finalized version stays unchanged.</div>'
+                      : ""}
                   ` : '<div class="radsysx-caption">Read-only report</div>'}
                   <div class="radsysx-caption">
                     Latest status: ${escapeHtml(report?.status ?? "No report yet")}
@@ -314,12 +301,12 @@
           }
 
           ${
-            flags.aiPanel !== false || flags.derivedPanel !== false
+            canQueue || canUpload
               ? `
                 <section class="radsysx-section">
                   <div class="radsysx-section-title">Assistive Actions</div>
                   ${
-                    flags.aiPanel !== false
+                    canQueue
                       ? `
                         <div class="radsysx-row radsysx-row-stack">
                           <button class="radsysx-ghost-button" data-action="queue-ai" type="button">
@@ -339,7 +326,7 @@
                       : ""
                   }
                   ${
-                    flags.derivedPanel !== false
+                    canUpload
                       ? `
                         <div class="radsysx-upload-block">
                           <label class="radsysx-upload-label">
@@ -373,7 +360,7 @@
           }
 
           ${
-            flags.auditPanel !== false
+            flags.auditPanel && scopes.includes("audit.read")
               ? `
                 <section class="radsysx-section">
                   <div class="radsysx-section-title">Audit</div>
@@ -615,7 +602,10 @@
     });
 
     if (!response.ok) {
-      throw new Error(`Workspace request failed (HTTP ${response.status}).`);
+      if (response.status === 409 && path === "/api/reports/draft") {
+        throw new WorkspaceError("This report changed or was finalized. Your local edits are preserved. Refresh to verify.");
+      }
+      throw new WorkspaceError(`Workspace request failed (HTTP ${response.status}).`);
     }
 
     return response.json();

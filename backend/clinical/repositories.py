@@ -40,8 +40,8 @@ class StudyNotFound(LookupError):
     """The clinical operation requires a registered study."""
 
 
-class ReportStudyConflict(ValueError):
-    """The report identifier is already bound to another study."""
+class ReportConflict(ValueError):
+    """An existing report is unavailable for this edit."""
 
 
 class ClinicalRepository:
@@ -156,8 +156,13 @@ class ClinicalRepository:
     ) -> ReportRecord:
         with self._session_factory.begin() as session:
             model = session.get(ReportModel, request.report_id) if request.report_id else None
-            if model is not None and model.study_instance_uid != request.study_instance_uid:
-                raise ReportStudyConflict()
+            if request.report_id is not None or request.expected_updated_at is not None:
+                if model is None or model.study_instance_uid != request.study_instance_uid:
+                    raise ReportConflict()
+                if model.status in {ReportStatus.FINAL, ReportStatus.AMENDED}:
+                    raise ReportConflict()
+                if request.expected_updated_at is not None and request.expected_updated_at != to_iso_z(model.updated_at):
+                    raise ReportConflict()
             study = self._require_study(session, request.study_instance_uid)
             now = utc_now()
             request_status = self._enum_value(request.status)
@@ -170,14 +175,16 @@ class ClinicalRepository:
                 )
                 session.add(model)
 
-            model.study_instance_uid = study.study_instance_uid
-            model.diagnostic_report_id = request.diagnostic_report_id
+            if "diagnostic_report_id" in request.model_fields_set:
+                model.diagnostic_report_id = request.diagnostic_report_id
             model.status = request_status
             model.author_user_id = event.actor_user_id
             model.findings_summary = request.findings_summary
             model.impression = request.impression
-            model.derived_object_refs = request.derived_object_refs
-            model.ai_contribution_refs = request.ai_contribution_refs
+            if "derived_object_refs" in request.model_fields_set:
+                model.derived_object_refs = request.derived_object_refs
+            if "ai_contribution_refs" in request.model_fields_set:
+                model.ai_contribution_refs = request.ai_contribution_refs
             model.updated_at = now
 
             study_status = (

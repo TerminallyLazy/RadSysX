@@ -161,3 +161,46 @@ def test_audit_insert_failure_rolls_back_launch_report_and_job():
         event.remove(AuditEventModel, "before_insert", fail_insert)
     assert counts() == before
     assert repository.get_worklist_row(STUDY) == study
+
+
+def test_report_edits_preserve_links_reject_stale_writes_and_keep_final_history():
+    browser = signed_in()
+    route = "/api/reports/draft"
+    links = {"derivedObjectRefs": ["synthetic-sr"], "aiContributionRefs": ["job"], "diagnosticReportId": "external"}
+    initial = browser.post(route, json={**DRAFT, **links}).json()
+    report_id = initial["reportId"]
+    edit = {**DRAFT, "reportId": report_id, "expectedUpdatedAt": initial["updatedAt"]}
+    updated = browser.post(route, json={**edit, "impression": "Second version"}).json()
+    assert updated["impression"] == "Second version"
+    assert all(updated[key] == value for key, value in links.items())
+    assert updated["updatedAt"] != initial["updatedAt"]
+
+    repository = server.clinical_repository
+    before = len(repository.list_audit_events(STUDY))
+    assert browser.post(route, json=edit).status_code == 409
+    assert browser.post(route, json={**edit, "reportId": "missing"}).status_code == 409
+    assert len(repository.list_audit_events(STUDY)) == before
+    assert repository.get_study_workspace(STUDY).reports[0].impression == "Second version"
+
+    final = browser.post(route, json={**edit, "expectedUpdatedAt": updated["updatedAt"],
+                                     "status": "final", "aiContributionRefs": []}).json()
+    assert final["status"] == "final" and final["aiContributionRefs"] == []
+    assert browser.post(route, json={**DRAFT, "reportId": report_id}).status_code == 409
+    assert browser.post(route, json=DRAFT).json()["reportId"] != report_id
+    reports = repository.get_study_workspace(STUDY).reports
+    assert next(report for report in reports if report.report_id == report_id).status == "final"
+
+
+def test_report_flush_detects_a_racing_update():
+    from sqlalchemy.orm.exc import StaleDataError
+    from backend.clinical.models import ReportModel
+
+    browser = signed_in()
+    route = "/api/reports/draft"
+    report_id = browser.post(route, json=DRAFT).json()["reportId"]
+    with server.clinical_repository._session_factory() as session:
+        stale = session.get(ReportModel, report_id)
+        assert browser.post(route, json={**DRAFT, "reportId": report_id, "impression": "Newer"}).is_success
+        stale.impression = "Older"
+        with pytest.raises(StaleDataError):
+            session.commit()

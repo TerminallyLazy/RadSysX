@@ -23,6 +23,7 @@
 
 - Runtime DICOMweb roots must come from backend `viewerRuntime`.
 - Render report fields as read-only and omit save/finalize actions when the resolved launch lacks `report.write`. Respect the backend-issued panel flags.
+- Retain unsaved report text in memory per launch across refresh and tab changes. Never transfer it between launches. Use the original report version on save, preserve edits on conflicts and require explicit discard. Editing a final or amended report starts a separate record.
 - Workspace panels must use backend clinical endpoints for reports, AI jobs, derived results, workspace refresh, and audit.
 - Direct browser STOW to Orthanc must remain disabled unless the governed backend contract explicitly changes.
 - The workspace sends SR/SEG to the backend under a neutral filename with `derived.write`. Require an archive-confirmed reference before displaying success, surface warnings and keep failure text independent of archive responses.

@@ -156,6 +156,9 @@ class ReportModel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
 
+    # Match the version read in this transaction even if another writer races the flush.
+    __mapper_args__ = {"version_id_col": updated_at, "version_id_generator": False}
+
     study: Mapped[StudyModel] = relationship(back_populates="reports")
 
 

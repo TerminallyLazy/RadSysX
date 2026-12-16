@@ -137,6 +137,25 @@ test('local report draft remains unsaved and is reversible without a governed wo
   await adapter.execute('viewer_undo', {}); assert.equal(adapter.draftReport, undefined);
 });
 
+test('undo restores the prior workspace draft but leaves later human edits untouched', async () => {
+  const { adapter, browser } = fixture();
+  const panel = {
+    reportDraft: { findings: 'First edit' },
+    setReportDraft(value) { this.reportDraft = value; },
+    render() {},
+  };
+  browser.document.querySelector = () => panel;
+  await adapter.execute('report_draft', { findings: 'Generated' });
+  assert.equal(panel.reportDraft.findings, 'Generated');
+  await adapter.execute('viewer_undo', {});
+  assert.equal(panel.reportDraft.findings, 'First edit');
+  await adapter.execute('viewer_redo', {});
+  assert.equal(panel.reportDraft.findings, 'Generated');
+  panel.reportDraft = { findings: 'Later edit' };
+  await adapter.execute('viewer_undo', {});
+  assert.equal(panel.reportDraft.findings, 'Later edit');
+});
+
 test('report drafts and later annotation edits share undo and redo ordering', async () => {
   const { adapter, managers } = fixture(); const history = []; let position = 0;
   const memo = { push(entry) { history.splice(position); history.push(entry); position++; } };

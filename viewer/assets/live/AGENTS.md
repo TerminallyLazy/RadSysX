@@ -23,6 +23,7 @@
 - Convert VOI ranges back to conventional window width/center using Cornerstone’s `abs(high-low)+1` and `(low+high+1)/2`, not a simple difference/midpoint.
 - Renderer actions are a semantic allowlist over OHIF services/commands. Measurement geometry follows the native type-specific contracts documented below. Scoped segmentation edits operate existing attached representations; model-generated mask inference is deferred. Saves and deletion stay behind backend approval. No arbitrary JavaScript, selectors, filesystem/network tools, or direct STOW.
 - Report drafting may populate a reversible local unsaved preview and a governed workspace draft. Local-only DICOM needs worklist import/association before backend saving. Never mislabel a local draft as saved.
+- Use the governed panel draft setter for reversible previews. Undo and redo must leave later manual edits and backend saves intact.
 - When Cornerstone is loaded, report drafts share `HistoryMemo.DefaultHistoryMemo` with annotations, including manual viewer edits. Undo/redo must follow the actual combined edit order; the report card says “Undo latest edit.” A bounded local draft-only history is permitted before Cornerstone is available.
 - Model citations permit only HTTP(S), no embedded credentials; Search suggestions render in a CSP-restricted sandboxed iframe. Escape text and arguments in sidebar markup.
 - Controller lifetime is independent of sidebar re-render/remount. It binds to OHIF managers through the extension ready event and ends the session on mode exit.

@@ -544,14 +544,16 @@ export class OHIFAdapter {
       const targetId = this.context().targetId;
       const before = this.draftReport;
       const workspace = this.browser.document.querySelector('radsysx-workspace-panel') as any;
-      const workspaceBefore = workspace?.state ? { findings: workspace.state.draftFindings, impression: workspace.state.draftImpression } : undefined;
+      const workspaceBefore = workspace?.reportDraft;
+      let expected = workspaceBefore;
       const after = { findings, impression, targetId };
-      const apply = (value: typeof after | undefined, workspaceValue: { findings: string; impression: string } | undefined = value) => {
+      const apply = (value: typeof after | undefined, undo = false) => {
         this.draftReport = value;
         const panel = this.browser.document.querySelector('radsysx-workspace-panel') as any;
-        if (panel?.state && targetId === this.context().targetId) {
-          panel.state.draftFindings = workspaceValue?.findings ?? '';
-          panel.state.draftImpression = workspaceValue?.impression ?? '';
+        // An undo must never replace a newer manual edit or a saved report.
+        if (panel?.setReportDraft && panel === workspace && panel.reportDraft === expected && targetId === this.context().targetId) {
+          panel.setReportDraft(undo ? workspaceBefore : value);
+          expected = panel.reportDraft;
           panel.render();
         }
         this.onChange?.();
@@ -561,11 +563,11 @@ export class OHIFAdapter {
       if (history) {
         // Use the same history as annotations so the latest edit is undone first,
         // including edits made manually with the viewer's own tools.
-        history.push({ restoreMemo: (undo = true) => undo ? apply(before, workspaceBefore) : apply(after) });
+        history.push({ restoreMemo: (undo = true) => undo ? apply(before, true) : apply(after) });
       } else {
         // A local draft can exist before the Cornerstone extension is available.
         this.redoActions = [];
-        const undo = () => { apply(before, workspaceBefore); this.redoActions.push(redo); };
+        const undo = () => { apply(before, true); this.redoActions.push(redo); };
         const redo = () => { apply(after); this.undoActions.push(undo); };
         this.undoActions.push(undo);
         if (this.undoActions.length > 50) this.undoActions.shift();

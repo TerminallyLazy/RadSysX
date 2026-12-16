@@ -79,6 +79,7 @@ These items are already part of the current post-Phase-4-polish baseline:
 - An isolated Linux Compose project served nginx, Next.js, OHIF, FastAPI and Orthanc on a single origin. Both seeded studies passed the HTTP read checks in `backend/tests/compose_smoke.py`.
 - Hidden Electron exercised login, worklist, opaque launch, URL cleanup, nonblank OHIF rendering, report save and finalization, shadow queueing, SR and SEG **file uploads**, authenticated WADO retrieval and workspace refresh. The checks used synthetic data with no external browser traffic.
 - After recreating the containers with the same volumes, the final report, queued job, both SOP references and their corresponding audit actions persisted. Both instances remained retrievable until logout.
+- A second editor saved the same synthetic draft while Electron held unsaved changes. The stale save returned HTTP 409, the local draft survived refresh and shadow queueing, and confirmed discard restored the newer saved version.
 - The synthetic DICOM fixtures exercise transport and identity. Native measurement or segmentation export, rehydration, full IOD conformance and clinical validation remain open.
 
 ## Suggested Execution Order

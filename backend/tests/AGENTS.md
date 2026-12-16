@@ -11,6 +11,7 @@
 ## Local Contracts
 
 - `test_clinical_permissions.py` exercises cross-persona launch isolation, narrowed scopes, read-only QA, signature rotation, expiry and report ownership.
+- Report tests verify stale edit rejection, concurrent transaction rollback, immutable final history, and preservation of linked AI and derived records when text changes.
 - `test_clinical_stow.py` sends synthetic PS3.10 headers through the real STOW adapter with an HTTP fixture. Cover mismatches, out-of-order and partial confirmations, unconfigured storage, safe failures, closed streams and workspace/audit identity.
 - Clinical tests should exercise backend-authoritative contracts rather than browser-local state.
 - Tests must not depend on committed local databases, live PHI, or machine-local dependency paths.

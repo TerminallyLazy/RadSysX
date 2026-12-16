@@ -23,6 +23,7 @@
 - `src/env.ts` owns app mode, backend base URL, viewer base URL, and experimental imaging flags shared by browser surfaces; public `NEXT_PUBLIC_*` reads must use direct guarded env keys so Next.js can inline them consistently across server and client hydration.
 - Only an absent mode defaults to research. Normalize valid casing and whitespace, reject other explicit values and prefer server mode for server-side route gates. Run `npm test --workspace @radsysx/clinical-web` on Node.js 24+.
 - Keep launch, report and AI job request fields synchronized with the strict FastAPI schemas. Reviewer and actor identity are response data. Never send these from browser clients.
+- When editing an existing draft, send the original `reportId` and its unchanged `updatedAt` as `expectedUpdatedAt`. Omit both to create a new report. On HTTP 409, keep local edits available for review.
 - Keep exports stable for both `frontend` and `viewer` workspaces.
 
 ## Work Guidance

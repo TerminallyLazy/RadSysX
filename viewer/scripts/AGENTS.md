@@ -13,6 +13,7 @@
 - The branded logo returns standalone local reading to `/viewer/local` and governed/FHIR reading to `/worklist`. Stop propagation to OHIF's parent return handler: its disabled study-list root is not a supported RadSysX destination.
 
 - Build the pinned OHIF source, bundle the pinned FHIR/SMART data-source slice, copy RadSysX assets and logos, and patch runtime configuration. Resolve the React UMD asset against the OHIF checkout so the shell can upgrade React independently.
+- `test:security` also runs `test-workspace.mjs` against the built extension with synthetic sessions. Check read-only controls, launch-scoped drafts, update conflicts, safe upload failures and actual storage confirmations.
 - Build script must cache-bust injected RadSysX runtime assets in `index.html` so Electron/Chromium does not keep stale extension, mode, bootstrap, or CSS behavior.
 - `build-live.mjs` compiles strict TypeScript and checks structural compatibility with `@radsysx/clinical-web`, bundles the persistent Live controller as `radsysx-live.js`, and emits `radsysx-audio-worklet.js`. Both outputs participate in injected asset cache busting. Intermediate output stays under ignored `.cache/live-runtime/`.
 - Generated files belong in `viewer/dist/`.

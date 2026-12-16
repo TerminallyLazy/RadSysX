@@ -328,6 +328,7 @@ class ReportDraftRequest(ClinicalModel):
     model_config = ConfigDict(extra="forbid")
 
     report_id: str | None = None
+    expected_updated_at: str | None = None
     study_instance_uid: str = Field(alias="studyInstanceUID")
     diagnostic_report_id: str | None = None
     status: ReportStatus = ReportStatus.DRAFT

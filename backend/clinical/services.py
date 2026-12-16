@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm.exc import StaleDataError
 
 from .config import ClinicalPlatformSettings
 from .contracts import (
@@ -45,7 +46,7 @@ from .contracts import (
 )
 from .dicomweb import DICOMwebAdapter
 from .local_imaging import LocalImagingImporter, LocalImagingUploadPart
-from .repositories import ClinicalRepository, ReportStudyConflict
+from .repositories import ClinicalRepository, ReportConflict
 
 
 class ClinicalPlatformService:
@@ -252,8 +253,8 @@ class ClinicalPlatformService:
         )
         try:
             return self._repository.save_report(request, event=event)
-        except ReportStudyConflict as exc:
-            raise HTTPException(status_code=409, detail="Report does not belong to this study.") from exc
+        except (ReportConflict, StaleDataError):
+            raise HTTPException(409, "Report unavailable for editing. Refresh the workspace.") from None
 
     def submit_ai_job(
         self,

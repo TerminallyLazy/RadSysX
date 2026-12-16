@@ -295,6 +295,7 @@ export type ReportRecord = {
 
 export type ReportDraftRequest = {
   reportId?: string;
+  expectedUpdatedAt?: string;
   studyInstanceUID: string;
   diagnosticReportId?: string;
   status?: ReportStatus;
