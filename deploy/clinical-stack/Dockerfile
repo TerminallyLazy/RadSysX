@@ -19,7 +19,6 @@ COPY frontend/package.json frontend/
 COPY packages/clinical-web/package.json packages/clinical-web/
 COPY viewer/package.json viewer/
 RUN --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps --ignore-scripts --no-fund --no-audit
-COPY packages/ packages/
 
 FROM workspace AS viewer-build
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
@@ -27,12 +26,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 COPY viewer/ohif-build/ viewer/ohif-build/
 COPY viewer/scripts/build-ohif-source.mjs viewer/scripts/
 RUN node --input-type=module -e "import { buildOhifSource } from './viewer/scripts/build-ohif-source.mjs'; buildOhifSource()"
+COPY packages/ packages/
 COPY RadSysX-Logo.png RadSysX-Logo-Light.png ./
 COPY viewer/ viewer/
 RUN npm run build --workspace viewer && npm run test:security --workspace viewer
 
 FROM workspace AS shell-build
 ENV RADSYSX_APP_MODE=clinical NEXT_PUBLIC_RADSYSX_APP_MODE=clinical NEXT_PUBLIC_BACKEND_URL="" NEXT_PUBLIC_VIEWER_BASE_URL=/viewer
+COPY packages/ packages/
 COPY frontend/ frontend/
 RUN npm run build --workspace frontend
 

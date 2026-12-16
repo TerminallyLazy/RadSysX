@@ -4,6 +4,7 @@
 
 - Own `Dockerfile`, `nginx.conf`, `orthanc-auth.sh`, `orthanc.json` and `render-orthanc-config.sh`. The root owns `docker-compose.yml` and the build context allowlist in `.dockerignore`.
 - Use Docker Engine, Buildx and Compose v2. Install from the root npm lock and clinical Python requirements. Build OHIF from the pinned checkout and frozen pnpm lock. Keep bootstrap credentials out of build arguments and images.
+- Copy shared package source into the viewer stage after the frozen upstream OHIF build. Only changes to build inputs should invalidate that expensive layer. Copy shared source before building both RadSysX consumers.
 
 ## Local contracts
 

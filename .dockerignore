@@ -32,7 +32,9 @@ backend/clinical/ai_fixture_server.py
 !viewer/package.json
 !viewer/tsconfig*.json
 !viewer/assets/**
-!viewer/ohif-build/**
+!viewer/ohif-build/*.yaml
+!viewer/ohif-build/*.patch
+!viewer/ohif-build/source.json
 !viewer/scripts/*.mjs
 !viewer/scripts/live-contracts.ts
 !viewer/vendor/**
