@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { buildOhifSource } from "./build-ohif-source.mjs";
+import { copiedAssets, viewerRuntimeFingerprint } from "./viewer-inputs.mjs";
 import { buildLiveRuntime } from "./build-live.mjs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -10,51 +11,38 @@ const webpack = require("webpack");
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const viewerRoot = path.resolve(__dirname, "..");
-const distRoot = path.join(viewerRoot, "dist");
 const workspaceRoot = path.resolve(viewerRoot, "..");
 const fhirVendorRoot = path.join(viewerRoot, "vendor", "ohif-fhir-viewer");
 const { sourceDist, receipt } = buildOhifSource();
-const copiedRuntimeAssetNames = [
-  "radsysx-bootstrap.js",
-  "radsysx-fhir-extension.js",
-  "radsysx-ohif-extension.js",
-  "radsysx-ohif-mode.js",
-  "radsysx-viewer.css",
-];
-const generatedRuntimeAssetNames = ["radsysx-fhir-datasource.js", "radsysx-live.js", "radsysx-audio-worklet.js"];
-const runtimeAssetNames = [...copiedRuntimeAssetNames, ...generatedRuntimeAssetNames];
+const runtimeFingerprint = viewerRuntimeFingerprint(workspaceRoot, process.env);
+const distRoot = fs.mkdtempSync(path.join(viewerRoot, ".cache", "package-"));
+const output = path.join(viewerRoot, "dist");
 
-if (!sourceDist) {
-  throw new Error(
-    "OHIF dist was not found. Run `npm install` from the workspace root before building the viewer.",
+try {
+  fs.cpSync(sourceDist, distRoot, { recursive: true, filter: source => !source.endsWith(".map") });
+  for (const name of copiedAssets) copyViewerAsset(name);
+  await buildFhirDataSourceBundle();
+  await buildLiveRuntime(distRoot);
+  copyWorkspaceFile(["RadSysX-Logo.png"], "radsysx-logo.png");
+  copyWorkspaceFile(["RadSysX-Logo-Light.png"], "radsysx-logo-light.png");
+  const reactRoot = path.dirname(require.resolve("react/package.json", { paths: [sourceDist] }));
+  fs.copyFileSync(
+    path.join(reactRoot, "umd", "react.production.min.js"),
+    path.join(distRoot, "react.production.min.js"),
   );
+  writeAppConfig();
+  patchIndexHtml();
+  patchRuntimePublicPath();
+  patchCssAssetUrls();
+  patchManifest();
+  patchServiceWorkerInit();
+  patchServiceWorkerPrecacheUrls();
+  fs.writeFileSync(path.join(distRoot, "radsysx-build.json"), JSON.stringify({ ...receipt, runtimeFingerprint }, null, 2) + "\n");
+  fs.rmSync(output, { recursive: true, force: true });
+  fs.renameSync(distRoot, output);
+} finally {
+  fs.rmSync(distRoot, { recursive: true, force: true });
 }
-
-fs.rmSync(distRoot, { recursive: true, force: true });
-fs.mkdirSync(distRoot, { recursive: true });
-fs.cpSync(sourceDist, distRoot, { recursive: true });
-fs.writeFileSync(path.join(distRoot, "radsysx-build.json"), JSON.stringify(receipt, null, 2) + "\n");
-
-for (const assetName of copiedRuntimeAssetNames) {
-  copyViewerAsset(assetName);
-}
-await buildFhirDataSourceBundle();
-await buildLiveRuntime(distRoot);
-copyWorkspaceFile(["RadSysX-Logo.png"], "radsysx-logo.png");
-copyWorkspaceFile(["RadSysX-Logo-Light.png"], "radsysx-logo-light.png");
-// The OHIF extensions need the same React UMD build as the pinned viewer.
-const reactRoot = path.dirname(require.resolve("react/package.json", { paths: [sourceDist] }));
-fs.copyFileSync(
-  path.join(reactRoot, "umd", "react.production.min.js"),
-  path.join(distRoot, "react.production.min.js"),
-);
-writeAppConfig();
-patchIndexHtml();
-patchRuntimePublicPath();
-patchCssAssetUrls();
-patchManifest();
-patchServiceWorkerInit();
-patchServiceWorkerPrecacheUrls();
 
 function copyViewerAsset(fileName) {
   fs.copyFileSync(
@@ -196,7 +184,7 @@ function writeAppConfig() {
 async function buildFhirDataSourceBundle() {
   const temporaryName = ".radsysx-fhir-datasource.bundle.js";
   const temporaryPath = path.join(distRoot, temporaryName);
-  const outputPath = path.join(distRoot, generatedRuntimeAssetNames[0]);
+  const outputPath = path.join(distRoot, "radsysx-fhir-datasource.js");
   const compiler = webpack({
     mode: "production",
     target: "web",
@@ -281,10 +269,7 @@ async function buildFhirDataSourceBundle() {
 function patchIndexHtml() {
   const indexPath = path.join(distRoot, "index.html");
   let html = fs.readFileSync(indexPath, "utf8");
-  const runtimeAssetVersion = runtimeAssetNames
-    .map((assetName) => fs.statSync(path.join(distRoot, assetName)).mtimeMs)
-    .reduce((latest, mtime) => Math.max(latest, mtime), 0)
-    .toFixed(0);
+  const runtimeAssetVersion = receipt.fingerprint.slice(0, 8) + runtimeFingerprint.slice(0, 16);
   const publicUrlBootstrap = [
     "window.__RADSYSX_VIEWER_BASE_PATH__ = (function resolveViewerBasePath() {",
     "  const pathname = String((window.location && window.location.pathname) || '/');",

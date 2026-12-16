@@ -40,6 +40,6 @@
 ## Security build
 
 - Build OHIF and resolve its React runtime from the commit and frozen dependencies in `ohif-build/`, using `scripts/build-ohif-source.mjs`. Only the RadSysX viewer tools and extension dependencies belong in the npm workspace.
-- Generated source and dependency caches live under ignored `.cache/`; shipping output includes `radsysx-build.json` recording the input fingerprint and upstream commit.
+- Generated source, dependency caches, upstream source maps and packaging scratch space belong in ignored `.cache/`. Only publish a completed viewer to `dist/`. The `radsysx-build.json` receipt records the pinned OHIF commit and separate upstream and runtime fingerprints.
 - First builds need Git, Node.js 24+, registry/GitHub access, and space for the upstream checkout and build dependencies. Later builds reuse a matching source cache.
 - `ohif-build/AGENTS.md` owns pinned source-build policy and lockfiles.

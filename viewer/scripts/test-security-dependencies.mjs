@@ -5,11 +5,19 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { ohifBuildFingerprint } from './build-ohif-source.mjs';
+import { runtimeAssets } from './viewer-inputs.mjs';
 
 const viewerRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const receipt = JSON.parse(fs.readFileSync(path.join(viewerRoot, 'dist', 'radsysx-build.json'), 'utf8'));
 assert.equal(receipt.fingerprint, ohifBuildFingerprint(), 'viewer must match the security build inputs');
 const sourceRoot = path.join(viewerRoot, '.cache', `ohif-${receipt.commit}`);
+const shipped = new Set(fs.readdirSync(path.join(viewerRoot, 'dist'), { recursive: true }));
+const upstream = fs.readdirSync(path.join(sourceRoot, 'platform', 'app', 'dist'), { recursive: true });
+assert.deepEqual([...shipped].filter(name => name.endsWith('.map')), [], 'keep source maps in the build cache');
+for (const name of [...upstream, ...runtimeAssets]) {
+  if (!name.endsWith('.map')) assert.ok(shipped.has(name), `missing viewer asset ${name}`);
+}
+assert.match(receipt.runtimeFingerprint, /^[a-f0-9]{64}$/);
 const require = createRequire(path.join(sourceRoot, 'platform', 'app', 'package.json'));
 const reactRoot = path.dirname(require.resolve('react/package.json'));
 assert.deepEqual(

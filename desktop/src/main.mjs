@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import { runtimeAssets, viewerRuntimeFingerprint } from "../../viewer/scripts/viewer-inputs.mjs";
 import { ohifBuildFingerprint } from "../../viewer/scripts/build-ohif-source.mjs";
 import http from "node:http";
 import https from "node:https";
@@ -21,13 +22,6 @@ const preloadPath = path.join(desktopRoot, "src", "preload.cjs");
 const logoPath = path.join(workspaceRoot, "RadSysX-Logo.png");
 const logoLightPath = path.join(workspaceRoot, "RadSysX-Logo-Light.png");
 const viewerDist = path.join(workspaceRoot, "viewer", "dist");
-const viewerRoot = path.join(workspaceRoot, "viewer");
-const viewerAssetNames = [
-  "radsysx-bootstrap.js",
-  "radsysx-ohif-extension.js",
-  "radsysx-ohif-mode.js",
-  "radsysx-viewer.css",
-];
 const frontendBuildId = path.join(workspaceRoot, "frontend", ".next", "BUILD_ID");
 const frontendDesktopBuildStamp = path.join(workspaceRoot, "frontend", ".next", "radsysx-desktop-build.json");
 const frontendStandaloneServer = path.join(
@@ -480,8 +474,7 @@ async function waitForHttp(url, label, timeoutMs = 120000) {
 }
 
 async function ensureViewerDist(env) {
-  const indexPath = path.join(viewerDist, "index.html");
-  if (viewerDistIsFresh(indexPath)) {
+  if (viewerDistIsFresh(env)) {
     appendLog("viewer", "using existing viewer/dist");
     return;
   }
@@ -493,57 +486,15 @@ async function ensureViewerDist(env) {
   });
 }
 
-function viewerDistIsFresh(indexPath) {
-  if (!fs.existsSync(indexPath)) {
-    return false;
-  }
-
-  const appConfigPath = path.join(viewerDist, "app-config.js");
-  if (!fs.existsSync(appConfigPath)) {
-    return false;
-  }
-
+function viewerDistIsFresh(env) {
   try {
     const receipt = JSON.parse(fs.readFileSync(path.join(viewerDist, "radsysx-build.json"), "utf8"));
-    if (receipt.fingerprint !== ohifBuildFingerprint()) return false;
+    return receipt.fingerprint === ohifBuildFingerprint() &&
+      receipt.runtimeFingerprint === viewerRuntimeFingerprint(workspaceRoot, env) &&
+      ["index.html", "app-config.js", "react.production.min.js", ...runtimeAssets]
+        .every(name => fs.existsSync(path.join(viewerDist, name)));
   } catch {
     return false;
-  }
-
-  const buildScriptPath = path.join(viewerRoot, "scripts", "build-ohif-dist.mjs");
-  if (isNewerThan(buildScriptPath, appConfigPath)) {
-    return false;
-  }
-
-  for (const assetName of viewerAssetNames) {
-    const sourcePath = path.join(viewerRoot, "assets", assetName);
-    const outputPath = path.join(viewerDist, assetName);
-    if (!fs.existsSync(outputPath) || isNewerThan(sourcePath, outputPath)) {
-      return false;
-    }
-  }
-
-  const liveOutput = path.join(viewerDist, "radsysx-live.js");
-  const workletOutput = path.join(viewerDist, "radsysx-audio-worklet.js");
-  if (!fs.existsSync(liveOutput) || !fs.existsSync(workletOutput)) return false;
-  for (const sourcePath of [path.join(viewerRoot, "scripts", "build-live.mjs"), path.join(viewerRoot, "tsconfig.live.json")]) {
-    if (isNewerThan(sourcePath, liveOutput)) return false;
-  }
-  const liveSourceRoot = path.join(viewerRoot, "assets", "live");
-  if (!fs.existsSync(liveSourceRoot)) return false;
-  for (const entry of fs.readdirSync(liveSourceRoot, { withFileTypes: true, recursive: true })) {
-    if (entry.isFile() && (isNewerThan(path.join(entry.parentPath, entry.name), liveOutput) ||
-        isNewerThan(path.join(entry.parentPath, entry.name), workletOutput))) return false;
-  }
-
-  return true;
-}
-
-function isNewerThan(sourcePath, targetPath) {
-  try {
-    return fs.statSync(sourcePath).mtimeMs > fs.statSync(targetPath).mtimeMs;
-  } catch {
-    return true;
   }
 }
 
@@ -984,7 +935,7 @@ function serveViewer(requestUrl, response) {
 
 function viewerCacheControl(filePath) {
   const assetName = path.basename(filePath);
-  if (filePath.endsWith("index.html") || assetName === "app-config.js" || viewerAssetNames.includes(assetName)) {
+  if (filePath.endsWith("index.html") || assetName === "app-config.js" || runtimeAssets.includes(assetName)) {
     return "no-store";
   }
   return "public, max-age=300";

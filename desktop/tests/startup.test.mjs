@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { frontendBuildFingerprint } from "../src/frontend-build.mjs";
+import { viewerRuntimeFingerprint } from "../../viewer/scripts/viewer-inputs.mjs";
 import { venvPython } from "../src/python.mjs";
 import { smokeEnvironment } from "../scripts/smoke-environment.mjs";
 
@@ -38,6 +39,24 @@ test("smoke runs keep clinical, imaging, credential and evidence data in their d
   }
   assert.equal(env.RADSYSX_APP_MODE, "pilot");
   assert.equal(env.RADSYSX_OPENAI_API_KEY, undefined);
+});
+
+test("viewer freshness tracks public SMART settings and inputs even with older file times", t => {
+  const root = temporaryDirectory(t);
+  const original = viewerRuntimeFingerprint(root, {});
+  assert.equal(viewerRuntimeFingerprint(root, { RADSYSX_SESSION_SECRET: "ignored" }), original);
+  for (const key of ["RADSYSX_FHIR_SERVER_URL", "RADSYSX_FHIR_CLIENT_ID", "RADSYSX_FHIR_SCOPE"]) {
+    assert.notEqual(viewerRuntimeFingerprint(root, { [key]: "configured" }), original);
+  }
+  for (const name of ["viewer/assets/radsysx-fhir-extension.js", "viewer/assets/live/audio.ts",
+    "viewer/vendor/ohif-fhir-viewer/src/index.js", "viewer/scripts/build-ohif-dist.mjs", "RadSysX-Logo.png"]) {
+    const file = path.join(root, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "changed");
+    fs.utimesSync(file, 1, 1);
+    assert.notEqual(viewerRuntimeFingerprint(root, {}), original, name);
+    fs.unlinkSync(file);
+  }
 });
 
 test("the desktop stamp tracks shell and shared sources without reading generated files or uploads", t => {

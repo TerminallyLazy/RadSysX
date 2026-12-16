@@ -612,6 +612,8 @@ The next major clinical tasks are:
 
 ### Security-patched viewer build
 
+Upstream source maps remain available under `viewer/.cache/ohif-*/platform/app/dist/` for debugging. The shipped `viewer/dist/` excludes these maps. Desktop checks the generated assets and fingerprints the pinned source separately from the RadSysX viewer, shared contracts and public SMART configuration. Set `RADSYSX_FHIR_SERVER_URL`, `RADSYSX_FHIR_CLIENT_ID` and `RADSYSX_FHIR_SCOPE` in the desktop launch environment when using custom values. Changing or removing them refreshes the packaged viewer without recompiling unchanged OHIF source.
+
 Use Node.js 24+ and Git. The viewer now rebuilds pinned OHIF source with audited dependency updates; the npm package prebuilt bundle is not shipped. `viewer/ohif-build/` holds the upstream commit, reviewed patch, and separate frozen pnpm lockfile. `npm run build --workspace viewer` prepares an ignored `viewer/.cache/` checkout on the first run (network access required) and reuses matching builds afterward. Run `npm audit` and `npm run audit:ohif --workspace viewer` to check both dependency trees. See [the build contract](viewer/ohif-build/AGENTS.md).
 
 Security remediation and verification details are in [SECURITY_REMEDIATION.md](SECURITY_REMEDIATION.md). OHIF OIDC now requires authorization-code flow with PKCE; implicit-flow configurations must migrate.
