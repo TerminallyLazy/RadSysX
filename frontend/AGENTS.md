@@ -29,6 +29,7 @@
 
 ## Verification
 
+- `npm test --workspace frontend` runs synthetic research regressions without live providers or devices.
 - `npm run lint --workspace frontend`
 - `npm run type-check --workspace frontend`
 - `npm run build --workspace frontend`

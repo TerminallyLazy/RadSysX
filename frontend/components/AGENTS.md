@@ -20,6 +20,7 @@
 - Use existing UI primitives before inventing new ones.
 - Keep fixed-format viewer controls dimensionally stable across mobile and desktop.
 - The research media panel passes its DOM ref to React Draggable, uses CSS for expansion, and constrains its position on drag and window resize.
+- Stop capture when the device, connection or panel changes, including late permission grants. Only enabled microphone audio reaches the research bridge through `public/research-mic.js` at 16 kHz. Camera and screen capture stay local.
 
 ## Verification
 

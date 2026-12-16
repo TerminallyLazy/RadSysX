@@ -1,72 +1,49 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 
 export type MediaType = 'microphone' | 'screenshare' | 'webcam';
 
-interface UseMediaReturn {
-  activeMedia: MediaType | null;
-  stream: MediaStream | null;
-  error: Error | null;
-  startMedia: (type: MediaType) => Promise<void>;
-  stopMedia: () => void;
-  isActive: boolean;
-}
-
-export function useMedia(): UseMediaReturn {
+export function useMedia() {
   const [activeMedia, setActiveMedia] = useState<MediaType | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [error, setError] = useState<Error | null>(null);
+  const current = useRef<MediaStream | null>(null);
+  const request = useRef(0);
+
+  const release = useCallback(() => {
+    request.current++;
+    current.current?.getTracks().forEach(track => track.stop());
+    current.current = null;
+  }, []);
 
   const stopMedia = useCallback(() => {
-    if (stream) {
-      stream.getTracks().forEach(track => track.stop());
-      setStream(null);
-    }
+    release();
+    setStream(null);
     setActiveMedia(null);
     setError(null);
-  }, [stream]);
+  }, [release]);
 
   const startMedia = useCallback(async (type: MediaType) => {
+    stopMedia();
+    const id = request.current;
     try {
-      // Stop any existing stream
-      stopMedia();
-      setError(null);
-
-      let newStream: MediaStream;
-      switch (type) {
-        case 'microphone':
-          newStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          break;
-        case 'screenshare':
-          newStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-          break;
-        case 'webcam':
-          newStream = await navigator.mediaDevices.getUserMedia({ video: true });
-          break;
-        default:
-          throw new Error('Unsupported media type');
+      const next = type === 'screenshare'
+        ? await navigator.mediaDevices.getDisplayMedia({ video: true })
+        : await navigator.mediaDevices.getUserMedia({ audio: type === 'microphone', video: type === 'webcam' });
+      if (id !== request.current) {
+        next.getTracks().forEach(track => track.stop());
+        return;
       }
-
-      setStream(newStream);
+      current.current = next;
+      next.getTracks().forEach(track => {
+        track.onended = () => { if (next === current.current) stopMedia(); };
+      });
+      setStream(next);
       setActiveMedia(type);
-    } catch (err) {
-      setError(err instanceof Error ? err : new Error('Failed to access media device'));
-      stopMedia();
+    } catch {
+      if (id === request.current) setError(new Error('Cannot access the selected media device.'));
     }
   }, [stopMedia]);
 
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      stopMedia();
-    };
-  }, [stopMedia]);
-
-  return {
-    activeMedia,
-    stream,
-    error,
-    startMedia,
-    stopMedia,
-    isActive: !!stream
-  };
+  useEffect(() => release, [release]);
+  return { activeMedia, stream, error, startMedia, stopMedia, isActive: !!stream };
 }

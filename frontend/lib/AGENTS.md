@@ -14,6 +14,7 @@
 - Shared clinical browser contracts belong in `packages/clinical-web`, not duplicated here.
 - `env.ts` owns frontend-facing mode helpers and research-only Gemini key access.
 - Research API helpers must not become governed clinical clients.
+- The legacy Gemini bridge in `hooks/researchSession.ts` runs only in research mode. Wait for the loopback server acknowledgment before streaming, cancel retries on disconnect and never log media, keys or provider errors.
 
 ## Work Guidance
 

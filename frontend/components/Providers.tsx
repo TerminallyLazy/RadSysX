@@ -1,7 +1,7 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useContext, useState } from "react";
 import { useGeminiConnection } from "@/lib/hooks/useGeminiConnection";
 
 // Use built-in MediaStream type from lib.dom.d.ts
@@ -18,15 +18,7 @@ interface WebSocketContextType {
   disconnect: () => void;
 }
 
-interface GeminiContextType {
-  isConnected: boolean;
-  isConnecting: boolean;
-  error: Error | null;
-  sendTextMessage: (text: string) => Promise<void>;
-  sendAudioChunk: (chunk: ArrayBuffer) => Promise<void>;
-  connect: () => Promise<void>;
-  disconnect: () => void;
-}
+type GeminiContextType = ReturnType<typeof useGeminiConnection>;
 
 const MediaContext = createContext<MediaContextType | undefined>(undefined);
 const WebSocketContext = createContext<WebSocketContextType | undefined>(undefined);
@@ -73,17 +65,6 @@ export function Providers({ children }: { children: React.ReactNode }) {
   
   // Initialize Gemini connection
   const geminiConnection = useGeminiConnection();
-
-  // Log connection state changes for debugging
-  useEffect(() => {
-    if (geminiConnection.isConnecting) {
-      console.log('Connecting to Gemini API...');
-    } else if (geminiConnection.isConnected) {
-      console.log('Successfully connected to Gemini API');
-    } else if (geminiConnection.error) {
-      console.error('Gemini API connection error:', geminiConnection.error);
-    }
-  }, [geminiConnection.isConnected, geminiConnection.isConnecting, geminiConnection.error]);
 
   return (
     <QueryClientProvider client={queryClient}>

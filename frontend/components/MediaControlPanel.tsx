@@ -5,14 +5,14 @@ import Draggable, { type ControlPosition } from 'react-draggable';
 import { Play, Pause, Mic, Monitor, Video, X, Trash2, ChevronUp, ChevronDown, Maximize2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useGemini } from './Providers';
-import { geminiEvents } from '@/lib/hooks/useGeminiConnection';
+import { useMedia, type MediaType } from '@/lib/hooks/useMedia';
 
 interface MediaControlPanelProps {
   onClose?: () => void;
 }
 interface LogEntry {
   timestamp: Date;
-  type: 'info' | 'error' | 'api' | 'gemini';
+  type: 'info' | 'error' | 'gemini';
   message: string;
 }
 
@@ -46,201 +46,76 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
     };
   }, [height]);
 
-  // Media state
-  const [activeButton, setActiveButton] = useState<string | null>(null);
-  const [stream, setStream] = useState<MediaStream | null>(null);
-
-  // Refs
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const processorNodeRef = useRef<ScriptProcessorNode | null>(null);
   const logContainerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-
-  const { isConnected, isConnecting, connect, disconnect, sendAudioChunk } = useGemini();
+  const { activeMedia, stream, startMedia, stopMedia, error: deviceError } = useMedia();
+  const { isConnected, isConnecting, connect, disconnect, sendAudioChunk, events, error } = useGemini();
 
   const addLog = useCallback((type: LogEntry['type'], message: string) => {
-    setLogs(prev => [...prev, { timestamp: new Date(), type, message }]);
-    // Scroll to bottom
-    if (logContainerRef.current) {
-      setTimeout(() => {
-        logContainerRef.current!.scrollTop = logContainerRef.current!.scrollHeight;
-      }, 0);
-    }
+    const timestamp = new Date();
+    setLogs(prev => [...prev.slice(-99), { timestamp, type, message }]);
   }, []);
 
-  const clearLogs = useCallback(() => {
-    setLogs([]);
-  }, []);
-
-  // Clean up audio processing when component unmounts or stream changes
   useEffect(() => {
-    return () => {
-      if (processorNodeRef.current) {
-        processorNodeRef.current.disconnect();
-        processorNodeRef.current = null;
-      }
-      if (audioContextRef.current) {
-        audioContextRef.current.close();
-        audioContextRef.current = null;
-      }
-    };
-  }, []);
+    const log = logContainerRef.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [logs]);
 
-  const startAudioProcessing = useCallback((audioStream: MediaStream) => {
-    if (!audioContextRef.current) {
-      audioContextRef.current = new AudioContext();  // Use default sample rate
-    }
-
-    const source = audioContextRef.current.createMediaStreamSource(audioStream);
-    const processor = audioContextRef.current.createScriptProcessor(2048, 1, 1);
-    processorNodeRef.current = processor;
-
-    processor.onaudioprocess = async (e) => {
-      if (isConnected) {
-        const inputData = e.inputBuffer.getChannelData(0);
-        
-        // Downsample to 16kHz if needed
-        const downsampledLength = Math.floor(inputData.length * 16000 / audioContextRef.current!.sampleRate);
-        const downsampledData = new Float32Array(downsampledLength);
-        
-        const step = audioContextRef.current!.sampleRate / 16000;
-        for (let i = 0; i < downsampledLength; i++) {
-          downsampledData[i] = inputData[Math.floor(i * step)];
-        }
-        
-        // Convert Float32Array to Int16Array for proper PCM format
-        const pcmData = new Int16Array(downsampledData.length);
-        for (let i = 0; i < downsampledData.length; i++) {
-          pcmData[i] = Math.max(-32768, Math.min(32767, Math.floor(downsampledData[i] * 32768)));
-        }
-        
-        try {
-          await sendAudioChunk(pcmData.buffer);
-        } catch (error) {
-          console.error('Error sending audio chunk:', error);
-          addLog('error', `Error sending audio chunk: ${error}`);
-        }
-      }
-    };
-
-    source.connect(processor);
-    processor.connect(audioContextRef.current.destination);
-    addLog('info', 'Started audio processing');
-  }, [isConnected, sendAudioChunk, addLog]);
-
-  const handleStartClick = useCallback(async () => {
-    try {
-      if (isConnected) {
-        await disconnect();
-        setActiveButton(null);
-        addLog('info', 'Disconnected from Gemini API');
-      } else {
-        setActiveButton('connecting');
-        await connect();
-        setActiveButton('connected');
-        addLog('info', 'Connected to Gemini API');
-      }
-    } catch (error) {
-      console.error('Error with Gemini connection:', error);
-      addLog('error', `Connection error: ${error}`);
-      setActiveButton(null);
-    }
-  }, [isConnected, connect, disconnect, addLog]);
-
-  const handleMicrophoneClick = useCallback(async () => {
-    try {
-      if (activeButton === 'microphone') {
-        if (stream) {
-          stream.getTracks().forEach(track => track.stop());
-          setStream(null);
-        }
-        if (processorNodeRef.current) {
-          processorNodeRef.current.disconnect();
-          processorNodeRef.current = null;
-        }
-        setActiveButton(null);
-        addLog('info', 'Microphone disabled');
-      } else {
-        const audioStream = await navigator.mediaDevices.getUserMedia({ 
-          audio: true  // Use default settings, we'll downsample in processing
-        });
-        setStream(audioStream);
-        startAudioProcessing(audioStream);
-        setActiveButton('microphone');
-        addLog('info', 'Microphone enabled');
-      }
-    } catch (error) {
-      console.error('Error accessing microphone:', error);
-      addLog('error', `Microphone error: ${error}`);
-    }
-  }, [activeButton, stream, startAudioProcessing, addLog]);
-
-  const handleScreenshareClick = useCallback(async () => {
-    try {
-      if (activeButton === 'screenshare') {
-        if (stream) {
-          stream.getTracks().forEach(track => track.stop());
-          setStream(null);
-        }
-        setActiveButton(null);
-      } else {
-        const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-        setStream(displayStream);
-        setActiveButton('screenshare');
-      }
-    } catch (error) {
-      console.error('Error sharing screen:', error);
-    }
-  }, [activeButton, stream]);
-
-  const handleWebcamClick = useCallback(async () => {
-    try {
-      if (activeButton === 'webcam') {
-        if (stream) {
-          stream.getTracks().forEach(track => track.stop());
-          setStream(null);
-        }
-        setActiveButton(null);
-      } else {
-        const videoStream = await navigator.mediaDevices.getUserMedia({ video: true });
-        setStream(videoStream);
-        setActiveButton('webcam');
-      }
-    } catch (error) {
-      console.error('Error accessing webcam:', error);
-    }
-  }, [activeButton, stream]);
-
-  // Listen for Gemini events
   useEffect(() => {
-    const handleGeminiText = (text: string) => {
-      addLog('gemini', `Response: ${text}`);
+    const receive = (event: Event) => addLog('gemini', (event as CustomEvent<string>).detail);
+    events.addEventListener('text', receive);
+    return () => events.removeEventListener('text', receive);
+  }, [events, addLog]);
+
+  useEffect(() => {
+    if (isConnected) return stopMedia;
+  }, [isConnected, stopMedia]);
+
+  useEffect(() => {
+    if (!isConnected || activeMedia !== 'microphone' || !stream) return;
+    let cancelled = false;
+    let audio: AudioContext | undefined;
+    let mic: AudioWorkletNode | undefined;
+    const failed = () => {
+      if (cancelled) return;
+      stopMedia();
+      addLog('error', 'Microphone streaming stopped.');
     };
-
-    const handleGeminiAudio = () => {
-      addLog('gemini', 'Received audio response');
-    };
-
-    const handleGeminiError = (error: string) => {
-      addLog('error', `Gemini error: ${error}`);
-    };
-
-    const handleGeminiStatus = (status: string) => {
-      addLog('info', `Gemini status: ${status}`);
-    };
-
-    geminiEvents.on('text', handleGeminiText);
-    geminiEvents.on('audio', handleGeminiAudio);
-    geminiEvents.on('error', handleGeminiError);
-    geminiEvents.on('status', handleGeminiStatus);
-
+    async function capture(input: MediaStream) {
+      audio = new AudioContext({ sampleRate: 16000 });
+      if (audio.sampleRate !== 16000) throw new Error('Unsupported microphone sample rate.');
+      await audio.audioWorklet.addModule('/research-mic.js');
+      if (cancelled) return;
+      mic = new AudioWorkletNode(audio, 'research-mic', { numberOfOutputs: 0 });
+      mic.port.onmessage = ({ data }) => {
+        if (!cancelled) void sendAudioChunk(data).catch(failed);
+      };
+      mic.onprocessorerror = failed;
+      audio.createMediaStreamSource(input).connect(mic);
+      await audio.resume();
+    }
+    void capture(stream).catch(failed);
     return () => {
-      geminiEvents.off('text', handleGeminiText);
-      geminiEvents.off('audio', handleGeminiAudio);
-      geminiEvents.off('error', handleGeminiError);
-      geminiEvents.off('status', handleGeminiStatus);
+      cancelled = true;
+      mic?.port.close();
+      mic?.disconnect();
+      void audio?.close();
     };
-  }, [addLog]);
+  }, [activeMedia, stream, isConnected, sendAudioChunk, stopMedia, addLog]);
+
+  function handleStartClick() {
+    if (isConnected || isConnecting) {
+      stopMedia();
+      disconnect();
+    } else {
+      connect();
+    }
+  }
+
+  function toggleMedia(type: MediaType) {
+    if (activeMedia === type) stopMedia();
+    else if (isConnected) void startMedia(type);
+  }
 
   return (
     <>
@@ -306,7 +181,7 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
             </div>
             {onClose && (
               <button
-                onClick={onClose}
+                onClick={() => { stopMedia(); disconnect(); onClose(); }}
                 className={cn(
                   "p-1 rounded hover:bg-gray-100 dark:hover:bg-[#374357] text-gray-500 dark:text-foreground/60",
                   "transition-colors duration-150 ease-in-out"
@@ -319,6 +194,9 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
             )}
           </div>
 
+          {(error || deviceError) && (
+            <p role="alert" className="text-xs text-red-400">{error?.message ?? deviceError?.message}</p>
+          )}
           <div className="flex justify-center gap-2 mb-2">
             <button
               onClick={handleStartClick}
@@ -328,18 +206,18 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
                 "focus:outline-none focus:ring-2 focus:ring-[#4cedff]/50",
                 "bg-gray-50 dark:bg-[#2D3848] hover:bg-gray-100 dark:hover:bg-[#374357]",
                 "relative overflow-hidden",
-                (isConnected || activeButton === 'connected') 
+                (isConnected || isConnecting)
                   ? "text-[#4cedff] shadow-[0_0_15px_rgba(76,237,255,0.4)]" 
                   : "text-gray-500 dark:text-foreground/80"
               )}
-              title={isConnected ? "Disconnect from Gemini API" : "Connect to Gemini API"}
+              title={isConnected || isConnecting ? "Disconnect from Gemini API" : "Connect to Gemini API"}
             >
               <div className={cn(
                 "absolute inset-0 bg-[#4cedff]/10",
                 "transition-transform duration-300",
-                (isConnected || activeButton === 'connected') ? "scale-100" : "scale-0"
+                (isConnected || isConnecting) ? "scale-100" : "scale-0"
               )} />
-              {(isConnected || activeButton === 'connected') ? (
+              {(isConnected || isConnecting) ? (
                 <Pause className="h-5 w-5 relative z-10" />
               ) : (
                 <Play className="h-5 w-5 relative z-10" />
@@ -347,14 +225,16 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
             </button>
 
             <button
-              onClick={handleMicrophoneClick}
+              onClick={() => toggleMedia('microphone')}
+              disabled={!isConnected}
+              aria-pressed={activeMedia === 'microphone'}
               className={cn(
                 "p-2 rounded-lg transition-all duration-200",
                 "transform hover:scale-105 active:scale-95",
                 "focus:outline-none focus:ring-2 focus:ring-[#4cedff]/50",
                 "bg-gray-50 dark:bg-[#2D3848] hover:bg-gray-100 dark:hover:bg-[#374357]",
                 "relative overflow-hidden",
-                activeButton === 'microphone' 
+                activeMedia === 'microphone'
                   ? "text-[#4cedff] shadow-[0_0_15px_rgba(76,237,255,0.4)]" 
                   : "text-gray-500 dark:text-foreground/80"
               )}
@@ -363,51 +243,55 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
               <div className={cn(
                 "absolute inset-0 bg-[#4cedff]/10",
                 "transition-transform duration-300",
-                activeButton === 'microphone' ? "scale-100" : "scale-0"
+                activeMedia === 'microphone' ? "scale-100" : "scale-0"
               )} />
               <Mic className="h-5 w-5 relative z-10" />
             </button>
 
             <button
-              onClick={handleScreenshareClick}
+              onClick={() => toggleMedia('screenshare')}
+              disabled={!isConnected}
+              aria-pressed={activeMedia === 'screenshare'}
               className={cn(
                 "p-2 rounded-lg transition-all duration-200",
                 "transform hover:scale-105 active:scale-95",
                 "focus:outline-none focus:ring-2 focus:ring-[#4cedff]/50",
                 "bg-gray-50 dark:bg-[#2D3848] hover:bg-gray-100 dark:hover:bg-[#374357]",
                 "relative overflow-hidden",
-                activeButton === 'screenshare' 
+                activeMedia === 'screenshare'
                   ? "text-[#4cedff] shadow-[0_0_15px_rgba(76,237,255,0.4)]" 
                   : "text-gray-500 dark:text-foreground/80"
               )}
-              title="Share Screen"
+              title="Toggle local screen capture (not sent)"
             >
               <div className={cn(
                 "absolute inset-0 bg-[#4cedff]/10",
                 "transition-transform duration-300",
-                activeButton === 'screenshare' ? "scale-100" : "scale-0"
+                activeMedia === 'screenshare' ? "scale-100" : "scale-0"
               )} />
               <Monitor className="h-5 w-5 relative z-10" />
             </button>
 
             <button
-              onClick={handleWebcamClick}
+              onClick={() => toggleMedia('webcam')}
+              disabled={!isConnected}
+              aria-pressed={activeMedia === 'webcam'}
               className={cn(
                 "p-2 rounded-lg transition-all duration-200",
                 "transform hover:scale-105 active:scale-95",
                 "focus:outline-none focus:ring-2 focus:ring-[#4cedff]/50",
                 "bg-gray-50 dark:bg-[#2D3848] hover:bg-gray-100 dark:hover:bg-[#374357]",
                 "relative overflow-hidden",
-                activeButton === 'webcam' 
+                activeMedia === 'webcam'
                   ? "text-[#4cedff] shadow-[0_0_15px_rgba(76,237,255,0.4)]" 
                   : "text-gray-500 dark:text-foreground/80"
               )}
-              title="Toggle Webcam"
+              title="Toggle local webcam (not sent)"
             >
               <div className={cn(
                 "absolute inset-0 bg-[#4cedff]/10",
                 "transition-transform duration-300",
-                activeButton === 'webcam' ? "scale-100" : "scale-0"
+                activeMedia === 'webcam' ? "scale-100" : "scale-0"
               )} />
               <Video className="h-5 w-5 relative z-10" />
             </button>
@@ -434,7 +318,7 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        clearLogs();
+                        setLogs([]);
                       }}
                       className={cn(
                         "p-1 rounded-md",
@@ -482,7 +366,7 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
               className={cn(
                 "bg-gray-50 dark:bg-[#161d2f] rounded-md p-2 text-xs font-mono",
                 "transition-all duration-300 ease-in-out",
-                "scrollbar-thin scrollbar-thumb-gray-200 dark:scrollbar-thumb-[#2D3848] scrollbar-track-transparent",
+                "overflow-y-auto scrollbar-thin scrollbar-thumb-gray-200 dark:scrollbar-thumb-[#2D3848] scrollbar-track-transparent",
                 isLogExpanded ? "flex-1 opacity-100 mt-1" : "h-0 opacity-0 mt-0"
               )}
             >
@@ -493,7 +377,6 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
                     "py-1 transition-opacity duration-150",
                     "animate-in fade-in slide-in-from-bottom-1",
                     log.type === 'error' && "text-red-400",
-                    log.type === 'api' && "text-blue-400",
                     log.type === 'gemini' && "text-[#4cedff]",
                     log.type === 'info' && "text-gray-500 dark:text-foreground/60"
                   )}
@@ -538,7 +421,7 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
               </span>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => clearLogs()}
+                  onClick={() => setLogs([])}
                   className={cn(
                     "p-1.5 rounded-md",
                     "transition-all duration-150 ease-in-out",
@@ -579,7 +462,6 @@ export function MediaControlPanel({ onClose }: MediaControlPanelProps) {
                     "py-1.5 transition-opacity duration-150",
                     "animate-in fade-in slide-in-from-bottom-1",
                     log.type === 'error' && "text-red-400",
-                    log.type === 'api' && "text-blue-400",
                     log.type === 'gemini' && "text-[#4cedff]",
                     log.type === 'info' && "text-gray-500 dark:text-foreground/60"
                   )}
