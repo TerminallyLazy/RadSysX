@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { pythonCommand } from "../src/python.mjs";
+import { smokeEnvironment } from "./smoke-environment.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const desktopRoot = path.resolve(path.dirname(__filename), "..");
@@ -11,8 +13,6 @@ const workspaceRoot = path.resolve(desktopRoot, "..");
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "radsysx-desktop-import-smoke-"));
 const fixtureRoot = path.join(tmpRoot, "fixtures");
-const storageRoot = path.join(tmpRoot, "local-imaging-data");
-const dbPath = path.join(tmpRoot, "clinical.db");
 const maxStartupMs = Number.parseInt(process.env.RADSYSX_IMPORT_SMOKE_STARTUP_MS ?? "120000", 10);
 
 let desktopProcess = null;
@@ -20,7 +20,6 @@ let desktopPublicBaseUrl = null;
 
 try {
   fs.mkdirSync(fixtureRoot, { recursive: true });
-  fs.mkdirSync(storageRoot, { recursive: true });
 
   generateFixtures(fixtureRoot);
   const publicBaseUrl = await startDesktopRuntime();
@@ -42,31 +41,9 @@ function npmCommand() {
   return process.platform === "win32" ? "npm.cmd" : "npm";
 }
 
-function pythonCommand() {
-  const configuredPython = process.env.RADSYSX_DESKTOP_PYTHON ?? process.env.PYTHON;
-  if (configuredPython) {
-    return configuredPython;
-  }
-  const venvPython = venvPythonPath();
-  if (fs.existsSync(venvPython)) {
-    return venvPython;
-  }
-  return process.platform === "win32" ? "python" : "python3";
-}
-
-function venvPythonPath() {
-  return process.platform === "win32"
-    ? path.join(workspaceRoot, ".venv", "Scripts", "python.exe")
-    : path.join(workspaceRoot, ".venv", "bin", "python");
-}
-
-function asFileUrlPath(filePath) {
-  return filePath.replaceAll("\\", "/");
-}
-
 function generateFixtures(outputDir) {
   const python = spawnSync(
-    pythonCommand(),
+    pythonCommand(workspaceRoot),
     [
       "-c",
       `
@@ -208,18 +185,14 @@ with zipfile.ZipFile(root / "archive.zip", "w", compression=zipfile.ZIP_DEFLATED
 function startDesktopRuntime() {
   return new Promise((resolve, reject) => {
     const env = {
-      ...process.env,
+      ...smokeEnvironment(tmpRoot),
       RADSYSX_DESKTOP_PORT: process.env.RADSYSX_DESKTOP_PORT ?? "37000",
       RADSYSX_DESKTOP_FRONTEND_PORT: process.env.RADSYSX_DESKTOP_FRONTEND_PORT ?? "37010",
       RADSYSX_DESKTOP_BACKEND_PORT: process.env.RADSYSX_DESKTOP_BACKEND_PORT ?? "37080",
       RADSYSX_LOCAL_IMAGING_ENABLED: "true",
-      RADSYSX_LOCAL_IMAGING_STORAGE_DIR: storageRoot,
-      RADSYSX_CLINICAL_DATABASE_URL: `sqlite:///${asFileUrlPath(dbPath)}`,
-      RADSYSX_SESSION_COOKIE_SECURE: "false",
-      RADSYSX_DESKTOP_ALLOW_TEST_SHUTDOWN: "1",
     };
 
-    desktopProcess = spawn(npmCommand(), ["run", "dev", "--workspace", "@radsysx/desktop"], {
+    desktopProcess = spawn(npmCommand(), ["run", "dev", "--workspace", "@radsysx/desktop", "--", `--user-data-dir=${path.join(tmpRoot, "profile")}`], {
       cwd: workspaceRoot,
       detached: process.platform !== "win32",
       env,

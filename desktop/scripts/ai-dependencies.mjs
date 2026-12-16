@@ -18,7 +18,7 @@ export function expectedAiVersions(workspaceRoot) {
   const ai = pinnedRequirements(path.join(workspaceRoot, "backend/requirements-ai.txt"));
   const clinical = pinnedRequirements(path.join(workspaceRoot, "backend/requirements-clinical.txt"));
   if (!Object.keys(ai).length || !clinical.httpx || !clinical.pydantic) throw new Error("Desktop AI dependency pins are incomplete.");
-  return { ...ai, httpx: clinical.httpx, pydantic: clinical.pydantic };
+  return { ...clinical, ...ai };
 }
 
 export function dependencyMismatches(expected, installed) {

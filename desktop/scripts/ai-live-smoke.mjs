@@ -6,7 +6,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { publicChildEnvironment } from "../src/environment.mjs";
+import { smokeEnvironment } from "./smoke-environment.mjs";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const root = path.resolve(desktopRoot, "..");
@@ -67,14 +67,11 @@ async function run() {
   const [appPort, backendPort, frontendPort, debugPort] = ports;
   const binary = path.join(root, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron");
   const env = {
-    ...publicChildEnvironment(process.env),
-    RADSYSX_APP_MODE: "pilot",
+    ...smokeEnvironment(temporary),
     RADSYSX_DESKTOP_PORT: String(appPort), RADSYSX_DESKTOP_BACKEND_PORT: String(backendPort),
-    RADSYSX_DESKTOP_FRONTEND_PORT: String(frontendPort), RADSYSX_DESKTOP_ALLOW_TEST_SHUTDOWN: "1",
+    RADSYSX_DESKTOP_FRONTEND_PORT: String(frontendPort),
     RADSYSX_DESKTOP_BACKEND_APP: "backend.clinical.ai_fixture_server:app",
-    RADSYSX_CLINICAL_DATABASE_URL: `sqlite:///${path.join(temporary, "clinical.db").replaceAll("\\", "/")}`,
-    RADSYSX_LOCAL_IMAGING_STORAGE_DIR: path.join(temporary, "imaging"),
-    RADSYSX_SESSION_COOKIE_SECURE: "false", RADSYSX_GEMINI_API_KEY: "synthetic-unused-key",
+    RADSYSX_GEMINI_API_KEY: "synthetic-unused-key",
     RADSYSX_OPENAI_API_KEY: "synthetic-unused-key",
     RADSYSX_AI_ENABLED: "true", RADSYSX_DESKTOP_START_PATH: "/viewer/local",
   };

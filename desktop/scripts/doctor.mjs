@@ -4,12 +4,13 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { venvPython } from "../src/python.mjs";
 import { inspectAiDependencies } from "./ai-dependencies.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const desktopRoot = path.resolve(path.dirname(__filename), "..");
 const workspaceRoot = path.resolve(desktopRoot, "..");
-const pythonPath = venvPythonPath();
+const pythonPath = venvPython(workspaceRoot);
 
 const results = [];
 
@@ -50,7 +51,7 @@ function checkNpm() {
 function checkPythonVenv() {
   if (!fs.existsSync(pythonPath)) {
     fail(
-      "The repo-local Python virtual environment is missing.",
+      "The desktop Python virtual environment is missing.",
       "Run: npm run desktop:bootstrap",
     );
     return;
@@ -60,7 +61,7 @@ function checkPythonVenv() {
     pythonPath,
     [
       "-c",
-      "import fastapi, multipart, pydicom, pydantic, sqlalchemy, uvicorn; print('clinical imports ok')",
+      "import fastapi, python_multipart, pydicom, pydantic, sqlalchemy, uvicorn; print('clinical imports ok')",
     ],
     {
       cwd: workspaceRoot,
@@ -69,7 +70,7 @@ function checkPythonVenv() {
   );
 
   if (importCheck.status === 0) {
-    pass("Python clinical dependencies are installed in .venv.");
+    pass("Python clinical dependencies are installed in the selected environment.");
     return;
   }
 
@@ -118,12 +119,6 @@ function checkAiConfiguration() {
     if (configuration.jev) pass("Jev evidence review is configured. It runs only after an explicit public/synthetic preview confirmation; no review was executed.");
     else warn("Jev evidence review is unavailable.", "Research/pilot requires RADSYSX_TYPESAFE_AI_API_KEY in backend-only .env.ai.");
   } catch { warn("AI configuration could not be inspected.", "Check backend AI dependencies with npm run desktop:bootstrap."); }
-}
-
-function venvPythonPath() {
-  return process.platform === "win32"
-    ? path.join(workspaceRoot, ".venv", "Scripts", "python.exe")
-    : path.join(workspaceRoot, ".venv", "bin", "python");
 }
 
 function checkNodeDependencies() {
@@ -180,7 +175,8 @@ function checkDesktopFiles() {
     "desktop/src/preload.cjs",
     "desktop/scripts/bootstrap.mjs",
     "desktop/scripts/dev-frontend.mjs",
-    "desktop/scripts/startup-smoke.mjs",
+    "desktop/scripts/launch.mjs",
+    "desktop/src/python.mjs",
     "frontend/package.json",
     "viewer/package.json",
     "backend/server.py",

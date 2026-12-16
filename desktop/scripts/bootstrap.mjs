@@ -4,6 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { publicChildEnvironment } from "../src/environment.mjs";
+import { venvPython } from "../src/python.mjs";
 import { inspectAiDependencies } from "./ai-dependencies.mjs";
 import { npmInstallEnvironment } from "./npm-environment.mjs";
 
@@ -11,27 +12,24 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopRoot = path.resolve(scriptDir, "..");
 const workspaceRoot = path.resolve(desktopRoot, "..");
 const checkOnly = process.argv.includes("--check");
-const venvDir = path.join(workspaceRoot, ".venv");
+const pythonPath = venvPython(workspaceRoot);
 const requirementsPath = path.join(workspaceRoot, "backend", "requirements-ai.txt");
 
 async function main() {
-  const python = findPython();
-  if (!python) {
-    throw new Error(
-      "Python 3.10+ was not found. Install Python 3.12 if this environment will also use research dependencies, or set PYTHON=/path/to/python.",
-    );
-  }
-
   if (checkOnly) {
     await checkBootstrap();
     return;
   }
 
   // Preserve a working repo interpreter when the host's default Python changes.
-  if (!fs.existsSync(venvPython())) await run("python", python.command, [...python.args, "-m", "venv", ".venv"]);
-  await run("pip", venvPython(), ["-m", "pip", "install", "--upgrade", "pip"]);
-  await run("python-deps", venvPython(), ["-m", "pip", "install", "-r", requirementsPath]);
-  await run("python-consistency", venvPython(), ["-m", "pip", "check"]);
+  if (!fs.existsSync(pythonPath)) {
+    const python = findPython();
+    if (!python) throw new Error("Install Python 3.12 or set RADSYSX_DESKTOP_PYTHON to a virtual environment interpreter.");
+    await run("python", python.command, [...python.args, "-m", "venv", ".venv"]);
+  }
+  await run("pip", pythonPath, ["-m", "pip", "--require-virtualenv", "install", "--upgrade", "pip"]);
+  await run("python-deps", pythonPath, ["-m", "pip", "--require-virtualenv", "install", "-r", requirementsPath]);
+  await run("python-consistency", pythonPath, ["-m", "pip", "check"]);
   await run("npm", npmCommand(), ["install", "--legacy-peer-deps"]);
   await run("doctor", npmCommand(), ["run", "desktop:doctor"]);
 
@@ -41,65 +39,45 @@ async function main() {
 }
 
 async function checkBootstrap() {
-  console.log(`Python runtime: ${venvPython()}`);
+  console.log(`Python runtime: ${pythonPath}`);
   assertFile(requirementsPath, "Desktop AI and clinical requirements file");
-  assertFile(venvPython(), "Virtualenv Python");
+  assertFile(pythonPath, "Virtualenv Python");
   assertDirectory(path.join(workspaceRoot, "node_modules"), "Workspace node_modules");
   assertDirectory(path.join(workspaceRoot, "node_modules", "electron"), "Electron dependency");
   assertDirectory(path.join(workspaceRoot, "node_modules", "@openai", "codex"), "Codex subscription runtime");
-  const { mismatches } = inspectAiDependencies(venvPython(), workspaceRoot);
+  const { mismatches } = inspectAiDependencies(pythonPath, workspaceRoot);
   if (mismatches.length) throw new Error(`Python AI dependencies do not match the repository pins: ${mismatches.join("; ")}. Run npm run desktop:bootstrap.`);
-  await run("python-imports", venvPython(), [
+  await run("python-imports", pythonPath, [
     "-c",
     "import fastapi, pydicom, sqlalchemy, uvicorn; from deepagents import create_deep_agent; from langgraph.graph.state import CompiledStateGraph; from langchain_nvidia_ai_endpoints import ChatNVIDIA; from langchain_google_genai import ChatGoogleGenerativeAI; from google import genai; print('clinical, DeepAgents/LangGraph, Gemini and NVIDIA imports ready')",
   ]);
-  await run("python-consistency", venvPython(), ["-m", "pip", "check"]);
+  await run("python-consistency", pythonPath, ["-m", "pip", "check"]);
   await run("npm-version", npmCommand(), ["--version"]);
   console.log("RadSysX desktop bootstrap check passed.");
 }
 
 function findPython() {
-  const candidates = [];
-  const configuredPython = process.env.RADSYSX_DESKTOP_PYTHON ?? process.env.PYTHON;
-  if (configuredPython) {
-    candidates.push({ command: configuredPython, args: [], label: configuredPython });
-  }
+  const configured = process.env.RADSYSX_DESKTOP_PYTHON || process.env.PYTHON;
+  const candidates = configured ? [[configured]] : process.platform === "win32"
+    ? [["py", "-3.12"], ["python"], ["python3"]]
+    : [["python3.12"], ["python3"], ["python"]];
 
-  if (process.platform === "win32") {
-    candidates.push(
-      { command: "py", args: ["-3"], label: "py -3" },
-      { command: "python", args: [], label: "python" },
-      { command: "python3", args: [], label: "python3" },
-    );
-  } else {
-    candidates.push(
-      { command: "python3.12", args: [], label: "python3.12" },
-      { command: "python3", args: [], label: "python3" },
-      { command: "python", args: [], label: "python" },
-    );
-  }
-
-  for (const candidate of candidates) {
-    const probe = spawnSync(candidate.command, [
-      ...candidate.args,
+  for (const [command, ...args] of candidates) {
+    const probe = spawnSync(command, [
+      ...args,
       "-c",
-      "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)",
+      "import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)",
     ], {
       cwd: workspaceRoot,
+      env: publicChildEnvironment(process.env),
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"],
     });
     if (probe.status === 0) {
-      return candidate;
+      return { command, args };
     }
   }
   return null;
-}
-
-function venvPython() {
-  return process.platform === "win32"
-    ? path.join(venvDir, "Scripts", "python.exe")
-    : path.join(venvDir, "bin", "python");
 }
 
 function npmCommand() {

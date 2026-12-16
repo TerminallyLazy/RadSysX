@@ -8,6 +8,7 @@ import net from "node:net";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { pythonCommand } from "./python.mjs";
 import { serviceEnvironment } from "./environment.mjs";
 import { StudyCapture } from "./study-capture.mjs";
 import { assertDesktopSender, isViewerUrl, mayUseViewerPermission, ViewerCapture } from "./live-capture.mjs";
@@ -345,25 +346,6 @@ async function cookieHeaderForSender(sender) {
     .join("; ");
 }
 
-function pythonCommand() {
-  const configuredPython = process.env.RADSYSX_DESKTOP_PYTHON ?? process.env.PYTHON;
-  if (configuredPython) {
-    return configuredPython;
-  }
-
-  const venvPython = venvPythonPath();
-  if (fs.existsSync(venvPython)) {
-    return venvPython;
-  }
-  return process.platform === "win32" ? "python" : "python3";
-}
-
-function venvPythonPath() {
-  return process.platform === "win32"
-    ? path.join(workspaceRoot, ".venv", "Scripts", "python.exe")
-    : path.join(workspaceRoot, ".venv", "bin", "python");
-}
-
 async function findAvailablePort(preferredPort, usedPorts = new Set()) {
   for (let candidate = preferredPort; candidate < preferredPort + 100; candidate += 1) {
     if (usedPorts.has(candidate)) {
@@ -697,7 +679,7 @@ async function startRuntime() {
 
   spawnService(
     "backend",
-    pythonCommand(),
+    pythonCommand(workspaceRoot),
     [
       "-m",
       "uvicorn",

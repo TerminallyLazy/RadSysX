@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { pythonCommand } from "../src/python.mjs";
 import { createRequire } from "node:module";
-import { publicChildEnvironment } from "../src/environment.mjs";
+import { smokeEnvironment } from "./smoke-environment.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const desktopRoot = path.resolve(path.dirname(__filename), "..");
@@ -14,7 +15,6 @@ const workspaceRoot = path.resolve(desktopRoot, "..");
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "radsysx-desktop-ui-import-smoke-"));
 const fixtureRoot = path.join(tmpRoot, "fixtures");
-const storageRoot = path.join(tmpRoot, "local-imaging-data");
 const realCodexAcceptance = process.argv.includes('--real-codex');
 // A fresh disposable DB beside the signed-in desktop DB reuses its OS-keyring
 // namespace. Neither credential values nor the user's application DB are read.
@@ -81,13 +81,12 @@ async function main() {
     if (realOpenAiAcceptance && smokeMode !== "viewer-launch") throw new Error("--real-openai requires --viewer-launch and uses a real provider with synthetic data.");
     if (aiProviderId === "openai" && !aiViewerSmoke && !realOpenAiAcceptance) throw new Error("--openai requires --local-start --ai-live.");
     fs.mkdirSync(fixtureRoot, { recursive: true });
-    fs.mkdirSync(storageRoot, { recursive: true });
 
     generateFixtures(fixtureRoot, {
       largePayload: smokeMode === "picker-large-folder",
       manyDicomCount: smokeMode === "picker-many-folder" ? manyDicomCount : 0,
     });
-    if(studyExplorationSmoke){const built=spawnSync(pythonCommand(),[path.join(desktopRoot,'scripts/study-exploration-fixtures.py'),'--output',path.join(fixtureRoot,'study')],{encoding:'utf8'});if(built.status!==0)throw Error('Synthetic study generation failed');}
+    if(studyExplorationSmoke){const built=spawnSync(pythonCommand(workspaceRoot),[path.join(desktopRoot,'scripts/study-exploration-fixtures.py'),'--output',path.join(fixtureRoot,'study')],{encoding:'utf8'});if(built.status!==0)throw Error('Synthetic study generation failed');}
     const runtime = await startDesktopRuntime();
     if (aiViewerSmoke || studyInventorySmoke) await compileAdapterProbe();
     if (audioPlaybackSmoke) await compileAudioProbe();
@@ -114,28 +113,6 @@ function electronCommand() {
     ".bin",
     process.platform === "win32" ? "electron.cmd" : "electron",
   );
-}
-
-function pythonCommand() {
-  const configuredPython = process.env.RADSYSX_DESKTOP_PYTHON ?? process.env.PYTHON;
-  if (configuredPython) {
-    return configuredPython;
-  }
-  const venvPython = venvPythonPath();
-  if (fs.existsSync(venvPython)) {
-    return venvPython;
-  }
-  return process.platform === "win32" ? "python" : "python3";
-}
-
-function venvPythonPath() {
-  return process.platform === "win32"
-    ? path.join(workspaceRoot, ".venv", "Scripts", "python.exe")
-    : path.join(workspaceRoot, ".venv", "bin", "python");
-}
-
-function asFileUrlPath(filePath) {
-  return filePath.replaceAll("\\", "/");
 }
 
 async function findAvailablePort(preferredPort, usedPorts = new Set()) {
@@ -165,7 +142,7 @@ function canListen(port) {
 
 function generateFixtures(outputDir, { largePayload = false, manyDicomCount = 0 } = {}) {
   const python = spawnSync(
-    pythonCommand(),
+    pythonCommand(workspaceRoot),
     [
       "-c",
       `
@@ -374,17 +351,11 @@ async function startDesktopRuntime() {
   );
 
   const env = {
-    ...(aiViewerSmoke || audioPlaybackSmoke || visionSmoke || realOpenAiAcceptance || realCodexAcceptance ? publicChildEnvironment(process.env) : process.env),
+    ...smokeEnvironment(tmpRoot, dbPath),
     RADSYSX_DESKTOP_PORT: String(appPort),
     RADSYSX_DESKTOP_FRONTEND_PORT: String(frontendPort),
     RADSYSX_DESKTOP_BACKEND_PORT: String(backendPort),
     RADSYSX_LOCAL_IMAGING_ENABLED: "true",
-    RADSYSX_LOCAL_IMAGING_STORAGE_DIR: storageRoot,
-    RADSYSX_CLINICAL_DATABASE_URL: `sqlite:///${asFileUrlPath(dbPath)}`,
-    RADSYSX_AI_EVIDENCE_DIR: path.join(fs.realpathSync(tmpRoot), ".ai-evidence"),
-    RADSYSX_AI_KEY_STORE_DIR: path.join(fs.realpathSync(tmpRoot), ".ai-secrets"),
-    RADSYSX_SESSION_COOKIE_SECURE: "false",
-    RADSYSX_DESKTOP_ALLOW_TEST_SHUTDOWN: "1",
     RADSYSX_DESKTOP_SMOKE_HIDDEN: studyExplorationSmoke ? "1" : process.env.RADSYSX_DESKTOP_SMOKE_HIDDEN ?? "0",
     RADSYSX_DESKTOP_REBUILD_FRONTEND: process.env.RADSYSX_DESKTOP_REBUILD_FRONTEND ?? "1",
     ...(aiViewerSmoke || audioPlaybackSmoke || visionSmoke ? {

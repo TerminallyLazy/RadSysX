@@ -1,8 +1,11 @@
+import fs from "node:fs";
+import os from "node:os";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { smokeEnvironment } from "./smoke-environment.mjs";
 
 const require = createRequire(import.meta.url);
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -60,16 +63,19 @@ function runBootstrapCheck(options = {}) {
 }
 
 async function launchElectron() {
-  const env = { ...process.env };
-  if (smoke) {
-    env.RADSYSX_DESKTOP_EXIT_AFTER_READY_MS = env.RADSYSX_DESKTOP_EXIT_AFTER_READY_MS ?? "1500";
-  }
-
   const electronBinary = resolveElectronBinary();
-  await runCommand("electron", electronBinary, ["--no-sandbox", "."], {
-    cwd: desktopRoot,
-    env,
-  });
+  const args = ["--no-sandbox"];
+  const directory = smoke ? fs.mkdtempSync(path.join(os.tmpdir(), "radsysx-startup-")) : null;
+  try {
+    const env = directory ? smokeEnvironment(directory) : process.env;
+    if (directory) {
+      env.RADSYSX_DESKTOP_EXIT_AFTER_READY_MS ??= "1500";
+      args.push(`--user-data-dir=${path.join(directory, "profile")}`);
+    }
+    await runCommand("electron", electronBinary, [...args, "."], { cwd: desktopRoot, env });
+  } finally {
+    if (directory) fs.rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 function resolveElectronBinary() {
@@ -151,7 +157,7 @@ Options:
   --check-only    Verify the existing desktop bootstrap and exit.
   --no-bootstrap  Fail instead of running bootstrap when setup is incomplete.
   --skip-check    Open Electron without checking bootstrap first.
-  --smoke         Set a short auto-exit timer for launcher smoke tests.
+  --smoke         Use a disposable pilot database and profile with a short auto-exit timer.
 `);
 }
 
