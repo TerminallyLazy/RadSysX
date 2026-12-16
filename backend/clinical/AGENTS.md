@@ -43,6 +43,7 @@
 
 ## Work Guidance
 
+- Use `contracts.utc_now()` for clinical timestamps and SQLAlchemy defaults. Existing SQLite rows and expiry comparisons use naive UTC internally. Keep UTC `Z` timestamps on the wire.
 - Put request/response definitions in `contracts.py`.
 - Put orchestration and policy in `services.py`.
 - Put persistence in `repositories.py` and `models.py`.

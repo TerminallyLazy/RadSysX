@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from contextlib import asynccontextmanager
 import asyncio
 import inspect
 import json
@@ -174,7 +175,20 @@ except ModuleNotFoundError:
 settings = get_settings()
 session_manager = ClinicalSessionManager(settings)
 
-app = FastAPI(title="RadSysX API")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        ai_live_service.repository.recover()
+        ai_live_service.evidence_reviews.recover()
+        if RESEARCH_RUNTIME:
+            await _start_research_services()
+        yield
+    finally:
+        await ai_live_service.shutdown()
+
+
+app = FastAPI(title="RadSysX API", lifespan=lifespan)
 
 
 class _FallbackFHIRServer:
@@ -394,36 +408,20 @@ except ModuleNotFoundError:
 ai_live_service = AILiveService(clinical_service, clinical_repository, settings)
 app.include_router(live_router(ai_live_service, session_manager))
 
-@app.on_event("shutdown")
-async def shutdown_ai_live():
-    await ai_live_service.shutdown()
 
-
-# Initialize FHIR server on startup
-@app.on_event("startup")
-async def startup_event():
-    """Initialize services on startup."""
-    ai_live_service.repository.recover()
-    ai_live_service.evidence_reviews.recover()
-    if not RESEARCH_RUNTIME:
-        return
+async def _start_research_services():
     if RADSYSX_IMPORT_ERROR is not None:
-        print(f"Research agent stack unavailable: {RADSYSX_IMPORT_ERROR}")
+        logging.warning("Research agent stack unavailable.")
 
     if getattr(fhir_server, "available", True):
         await _initialize_fhir_server(fhir_server)
-        print("✅ FHIR server initialized and MCP integration enabled")
     else:
-        print(
-            "FHIR/MCP integration unavailable: "
-            f"{getattr(fhir_server, 'unavailable_reason', 'unknown reason')}"
-        )
+        logging.warning("FHIR/MCP integration unavailable.")
 
     if CHAT_IMPORT_ERROR is None:
         initialize_chat_interface()
-        print("✅ Chat interface initialized")
     else:
-        print(f"Chat interface unavailable: {CHAT_IMPORT_ERROR}")
+        logging.warning("Chat interface unavailable.")
 
 
 def _client_ip(request: Request) -> str:

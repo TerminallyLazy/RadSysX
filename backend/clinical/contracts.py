@@ -647,7 +647,8 @@ class ClinicalPlatformConfig(ClinicalModel):
 
 
 def utc_now() -> datetime:
-    return datetime.utcnow()
+    # SQLite timestamps and parse_iso_z use naive UTC internally.
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def to_iso_z(value: datetime) -> str:

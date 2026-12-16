@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -21,6 +20,7 @@ from .contracts import (
     WorklistRow,
     parse_iso_z,
     to_iso_z,
+    utc_now,
 )
 from .db import Base, create_session_factory, create_sqlalchemy_engine
 from .models import (
@@ -57,7 +57,7 @@ class ClinicalRepository:
 
     def register_local_imported_study(self, imported: LocalImagingImportedStudy) -> WorklistRow:
         with self._session_factory() as session:
-            now = datetime.utcnow()
+            now = utc_now()
             model = session.get(StudyModel, imported.study_instance_uid)
             if model is None:
                 model = StudyModel(
@@ -103,7 +103,7 @@ class ClinicalRepository:
                     signature=signature,
                     context_json=context.model_dump(by_alias=True),
                     expires_at=parse_iso_z(context.expires_at),
-                    created_at=datetime.utcnow(),
+                    created_at=utc_now(),
                 )
             )
             session.commit()
@@ -115,7 +115,7 @@ class ClinicalRepository:
             if model is None:
                 return None
 
-            model.resolved_at = datetime.utcnow()
+            model.resolved_at = utc_now()
             session.commit()
 
             return LaunchSessionRecord(
@@ -138,7 +138,7 @@ class ClinicalRepository:
         with self._session_factory() as session:
             study = self._ensure_study(session, request.study_instance_uid)
             model = session.get(ReportModel, request.report_id) if request.report_id else None
-            now = datetime.utcnow()
+            now = utc_now()
             request_status = self._enum_value(request.status)
 
             if model is None:
@@ -182,7 +182,7 @@ class ClinicalRepository:
     ) -> AIJobRecord:
         with self._session_factory() as session:
             study = self._ensure_study(session, request.study_instance_uid)
-            now = datetime.utcnow()
+            now = utc_now()
             model = AIJobModel(
                 job_id=f"job-{uuid4()}",
                 study_instance_uid=study.study_instance_uid,
@@ -210,7 +210,7 @@ class ClinicalRepository:
     ) -> DerivedResultRecord:
         with self._session_factory() as session:
             study = self._ensure_study(session, object_.study_instance_uid)
-            now = datetime.utcnow()
+            now = utc_now()
             model = DerivedResultModel(
                 id=f"derived-{uuid4()}",
                 study_instance_uid=study.study_instance_uid,
@@ -300,7 +300,7 @@ class ClinicalRepository:
             if existing:
                 return
 
-            now = datetime.utcnow()
+            now = utc_now()
             session.add_all(
                 [
                     StudyModel(
@@ -382,7 +382,7 @@ class ClinicalRepository:
         if study:
             return study
 
-        now = datetime.utcnow()
+        now = utc_now()
         study = StudyModel(
             study_instance_uid=study_uid,
             accession_number=f"ACC-{study_uid[-6:]}",

@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from .contracts import utc_now
 from .db import Base
 
 
@@ -123,8 +124,8 @@ class StudyModel(Base):
     workflow_status: Mapped[str] = mapped_column(String(64), default="new")
     review_status: Mapped[str] = mapped_column(String(64), default="new")
     source_of_truth: Mapped[str] = mapped_column(String(64), default="dicomweb")
-    last_updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    last_updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     reports: Mapped[list["ReportModel"]] = relationship(back_populates="study")
     ai_jobs: Mapped[list["AIJobModel"]] = relationship(back_populates="study")
@@ -152,8 +153,8 @@ class ReportModel(Base):
     impression: Mapped[str] = mapped_column(Text)
     derived_object_refs: Mapped[list[str]] = mapped_column(JSON, default=list)
     ai_contribution_refs: Mapped[list[str]] = mapped_column(JSON, default=list)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
 
     study: Mapped[StudyModel] = relationship(back_populates="reports")
 
@@ -176,7 +177,7 @@ class AIJobModel(Base):
     status: Mapped[str] = mapped_column(String(64), default="queued")
     reviewer_decision: Mapped[str | None] = mapped_column(String(64), nullable=True)
     output_refs: Mapped[list[str]] = mapped_column(JSON, default=list)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     study: Mapped[StudyModel] = relationship(back_populates="ai_jobs")
 
@@ -196,7 +197,7 @@ class DerivedResultModel(Base):
     content_type: Mapped[str] = mapped_column(String(128), default="application/dicom")
     payload_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     study: Mapped[StudyModel] = relationship(back_populates="derived_results")
 
@@ -214,7 +215,7 @@ class ImagingLaunchSessionModel(Base):
     signature: Mapped[str] = mapped_column(String(255))
     context_json: Mapped[dict] = mapped_column(JSON, default=dict)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     study: Mapped[StudyModel] = relationship(back_populates="launch_sessions")
@@ -229,7 +230,7 @@ class AuditEventModel(Base):
         index=True,
         nullable=True,
     )
-    occurred_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     actor_user_id: Mapped[str] = mapped_column(String(128), index=True)
     actor_role: Mapped[str] = mapped_column(String(128))
     action: Mapped[str] = mapped_column(String(64))
@@ -255,8 +256,8 @@ class ClinicalTaskModel(Base):
     status: Mapped[str] = mapped_column(String(64))
     owner_user_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     payload_json: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
 
     study: Mapped[StudyModel] = relationship(back_populates="clinical_tasks")
 
@@ -271,8 +272,8 @@ class ModelRegistryModel(Base):
     validation_evidence: Mapped[list[str]] = mapped_column(JSON, default=list)
     rollback_criteria: Mapped[str | None] = mapped_column(Text, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
 
     governance_decisions: Mapped[list["GovernanceDecisionModel"]] = relationship(back_populates="model")
 
@@ -290,8 +291,8 @@ class GovernanceDecisionModel(Base):
     rationale: Mapped[str] = mapped_column(Text)
     approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     evidence_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
 
     model: Mapped[ModelRegistryModel | None] = relationship(back_populates="governance_decisions")
 

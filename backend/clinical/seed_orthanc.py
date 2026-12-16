@@ -83,11 +83,9 @@ def build_instance(study: SeedStudy) -> bytes:
     dataset.HighBit = 7
     dataset.PixelRepresentation = 0
     dataset.PixelData = b"\x00\x7f\x7f\xff"
-    dataset.is_little_endian = True
-    dataset.is_implicit_VR = False
 
     buffer = io.BytesIO()
-    dataset.save_as(buffer, write_like_original=False)
+    dataset.save_as(buffer, enforce_file_format=True)
     return buffer.getvalue()
 
 

@@ -211,8 +211,6 @@ dataset.BitsStored = 8
 dataset.HighBit = 7
 dataset.PixelRepresentation = 0
 dataset.PixelData = bytes([0, 1, 2, 3])
-dataset.is_little_endian = True
-dataset.is_implicit_VR = False
 dataset.save_as(root / "SCAN1DCM", enforce_file_format=True)
 
 if many_dicom_count:
@@ -243,8 +241,6 @@ if many_dicom_count:
         many_dataset.HighBit = 7
         many_dataset.PixelRepresentation = 0
         many_dataset.PixelData = bytes(((index + offset) % 256 for offset in range(4)))
-        many_dataset.is_little_endian = True
-        many_dataset.is_implicit_VR = False
         many_dataset.save_as(many_root / f"IM{index:06d}", enforce_file_format=True)
 
 directory_meta = FileMetaDataset()
@@ -255,8 +251,6 @@ directory_meta.TransferSyntaxUID = ExplicitVRLittleEndian
 dicomdir = FileDataset(None, {}, file_meta=directory_meta, preamble=b"\\0" * 128)
 dicomdir.SOPClassUID = MediaStorageDirectoryStorage
 dicomdir.SOPInstanceUID = directory_meta.MediaStorageSOPInstanceUID
-dicomdir.is_little_endian = True
-dicomdir.is_implicit_VR = False
 record = Dataset()
 record.DirectoryRecordType = "IMAGE"
 record.ReferencedFileID = ["SCAN1DCM"]

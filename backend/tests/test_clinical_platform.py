@@ -32,6 +32,42 @@ def test_server_uses_disposable_database_before_collection() -> None:
     assert database.parent == Path(server_module.settings.local_imaging_storage_dir).parent
 
 
+def test_server_lifespan_recovers_and_shuts_down_in_order(monkeypatch):
+    events = []
+    service = server_module.ai_live_service
+    monkeypatch.setattr(service.repository, "recover", lambda: events.append("sessions"))
+    monkeypatch.setattr(service.evidence_reviews, "recover", lambda: events.append("reviews"))
+
+    async def shutdown():
+        events.append("shutdown")
+
+    async def fail_startup():
+        raise RuntimeError("synthetic research startup error")
+
+    monkeypatch.setattr(service, "shutdown", shutdown)
+    monkeypatch.setattr(server_module, "_start_research_services", fail_startup)
+    monkeypatch.setattr(server_module, "RESEARCH_RUNTIME", False)
+    with TestClient(app):
+        assert events == ["sessions", "reviews"]
+    assert events == ["sessions", "reviews", "shutdown"]
+
+    events.clear()
+    monkeypatch.setattr(server_module, "RESEARCH_RUNTIME", True)
+    with pytest.raises(RuntimeError, match="synthetic research startup error"):
+        with TestClient(app):
+            pytest.fail("A failed startup must not serve requests")
+    assert events == ["sessions", "reviews", "shutdown"]
+
+
+def test_utc_timestamps_preserve_database_and_wire_formats():
+    from backend.clinical.contracts import parse_iso_z, to_iso_z, utc_now
+
+    now = utc_now()
+    assert now.tzinfo is None
+    assert parse_iso_z(to_iso_z(now)) == now
+    assert to_iso_z(parse_iso_z("2026-02-01T01:00:00+01:00")) == "2026-02-01T00:00:00Z"
+
+
 def login(username: str = "demo-radiologist") -> None:
     response = client.post("/api/auth/local-login", json={"username": username})
     assert response.status_code == 200
@@ -71,8 +107,6 @@ def make_test_dicom_bytes(
     dataset.HighBit = 7
     dataset.PixelRepresentation = 0
     dataset.PixelData = bytes([0, 1, 2, 3])
-    dataset.is_little_endian = True
-    dataset.is_implicit_VR = False
 
     output = BytesIO()
     dataset.save_as(output, enforce_file_format=True)
@@ -93,8 +127,6 @@ def make_test_dicomdir_bytes(references: list[list[str] | str] | None = None) ->
     dataset = FileDataset(None, {}, file_meta=file_meta, preamble=b"\0" * 128)
     dataset.SOPClassUID = MediaStorageDirectoryStorage
     dataset.SOPInstanceUID = file_meta.MediaStorageSOPInstanceUID
-    dataset.is_little_endian = True
-    dataset.is_implicit_VR = False
 
     directory_records = []
     for reference in references or [["CASEA", "SCAN1DCM"]]:

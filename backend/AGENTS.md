@@ -23,6 +23,7 @@
 
 ## Work Guidance
 
+- FastAPI lifespan recovers interrupted sessions and evidence reviews before research-only startup. Shutdown must run even on startup failure. Keep startup errors free of exception text.
 - Use async endpoints for I/O boundaries.
 - Keep clinical request/response schema in contracts, orchestration in services, persistence in repositories, and archive access behind adapters.
 - Avoid ad hoc `PYTHONPATH` or machine-local dependency shims; make imports and requirements reproducible.
