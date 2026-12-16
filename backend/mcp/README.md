@@ -1,122 +1,29 @@
-# RadSysX MCP Integration
+# Research FHIR tools
 
-This module provides integration between the RadSysX framework and Model Context Protocol (MCP) servers, with a specific focus on FHIR healthcare data access.
+The research agent can read FHIR resources through the in-process `RadSysXMCPClient` or the standalone JSON-RPC server. The separate SMART viewer and governed clinical APIs have their own permissions. The research tools do not issue clinical sessions or save reports.
 
-## Overview
+Use synthetic or explicitly deidentified research data. Agent tools may put their results into a model conversation. Never pass patient identifiers, credentials or private queries as command-line arguments.
 
-The MCP integration allows RadSysX's agents to access and interact with healthcare data through a standardized protocol. The implementation includes:
+## Configuration
 
-1. **FHIR MCP Server**: A server that exposes FHIR resources and operations as MCP tools
-2. **MCP Client**: A client that connects to MCP servers and provides a simple API to interact with them
-3. **Agent Integration**: Utilities to enhance LangChain agents with MCP capabilities
+Use the [separate research environment](../../README.md#multi-agent-orchestration). Supply the FHIR service root in `FHIR_BASE_URL` and an optional bearer token in the backend environment as `FHIR_ACCESS_TOKEN`. There is no public fallback or fabricated patient response. Use HTTPS for credentials outside loopback. Configure the final service URL because redirects are rejected.
 
-## Components
+Each read has a 15-second deadline and an 8 MiB decoded limit. The adapter checks resource type and identity, caches the server's capability statement and keeps payloads, identifiers, URLs and authorization headers out of logs and failure messages. Unavailable discovery yields an empty list. Unavailable reads and tools return an error object.
 
-### FHIR MCP Server (`fhir_server.py`)
+## Calling the tools
 
-The FHIR MCP Server provides access to FHIR resources through the Model Context Protocol. It supports:
+Inside an async Python function, use `await get_client().list_resources()` or `await get_client().search_fhir_resources("Patient", {"_count": "1"})` after importing `get_client` from `backend.mcp.client`. Client construction does no I/O. Pass an explicit `FHIRMCPServer` to `await client.connect(server)` to select an instance without changing process settings.
 
-- Listing available FHIR resources
-- Reading specific resources by ID
-- Searching for resources with parameters
-- Specialized tools for common healthcare operations:
-  - Getting patient demographics
-  - Retrieving medication lists
-  - Searching for medications
+`MCPToolkit().get_tools()` exposes asynchronous LangChain tools for resource discovery, search, demographics and medication requests. Search accepts a FHIR query such as `Patient?_count=1`. Repeated query parameters are preserved. The research supervisor can select tools per request. Clinical and pilot modes do not expose these research routes.
 
-### MCP Client (`client.py`)
+Run `.venv-research/bin/python -m backend.mcp.fhir_server` for line-delimited JSON-RPC over stdio. The read-only subset includes `server/discover`, the legacy `initialize` handshake, `ping`, `resources/list`, `resources/read`, `tools/list` and `tools/call`. A read URI has the form `fhir://ResourceType/id`. Only send protocol messages over the server's stdin.
 
-The MCP Client provides a simple interface to connect to and interact with MCP servers. It includes:
+## Verification
 
-- Connecting to MCP servers
-- Listing available resources
-- Reading resources
-- Calling tools
-- Convenience methods for FHIR operations
-
-### Agent Integration (`agent_integration.py`)
-
-This module enables LangGraph agents to use MCP capabilities through a toolkit approach:
-
-- `MCPToolkit`: Provides LangGraph-compatible tools that invoke MCP server capabilities
-- `enhance_agent_with_mcp()`: Function to add MCP tools to existing LangGraph agents
-
-## Environment Variables
-
-The MCP integration requires the following environment variables:
-
-- `FHIR_BASE_URL`: The base URL for the FHIR server (e.g., `https://hapi.fhir.org/baseR4`)
-- `FHIR_ACCESS_TOKEN`: An access token for authentication with the FHIR server (if required)
-
-## Usage
-
-### Basic Client Usage
-
-```python
-from mcp.client import get_client
-
-# Get the default client
-client = get_client()
-
-# Connect to a FHIR MCP server
-await client.connect(fhir_server)
-
-# List available resources
-resources = await client.list_resources()
-
-# Get patient demographics
-demographics = await client.get_patient_demographics("patient-123")
-
-# Search for medications
-medications = await client.search_fhir_resources("Medication", {"code": "123456"})
-```
-
-### Enhancing Agents with MCP
-
-```python
-from langchain.agents import Agent
-from mcp.agent_integration import enhance_agent_with_mcp
-
-# Create your LangChain agent
-agent = create_react_agent(...)
-
-# Enhance it with MCP capabilities
-enhanced_agent = enhance_agent_with_mcp(agent)
-
-# You can also selectively include specific MCP tools
-enhanced_agent = enhance_agent_with_mcp(
-    agent, 
-    include_tools=["get_patient_demographics", "get_medication_list"]
-)
-```
-
-### Enabling/Disabling MCP in RadSysX
-
-The RadSysX framework includes a function to enable or disable MCP integration:
-
-```python
-import radsysx
-
-# Enable MCP integration for all agents
-radsysx.enable_disable_mcp(True)
-
-# Disable MCP integration
-radsysx.enable_disable_mcp(False)
-```
-
-## Testing
-
-Use the `test_mcp_integration.py` script to test the MCP integration:
+Run the loopback tests from the repository root. They use synthetic HTTP responses and exercise both transports without a hosted model.
 
 ```bash
-# Test everything
-python test_mcp_integration.py
-
-# Test specific components
-python test_mcp_integration.py --mode server
-python test_mcp_integration.py --mode client
-python test_mcp_integration.py --mode agent
-
-# Test with a custom query
-python test_mcp_integration.py --mode agent --query "What medications are recommended for diabetes?"
+.venv-research/bin/python -m pytest backend/tests/test_fhir_mcp.py backend/tests/research_runtime.py -q
 ```
+
+With a dedicated synthetic `FHIR_BASE_URL` set, run `.venv-research/bin/python backend/test_mcp_integration.py` to check the configured server. It reads a sample patient and medication requests if available. The default also checks the async client and LangChain toolkit. `--mode server` stops after server checks, `--mode client` adds the client, and `--mode agent` or `--mode all` includes the toolkit. An optional `--query 'Patient?_count=1'` exercises FHIR search through the toolkit. These checks do not invoke an LLM.

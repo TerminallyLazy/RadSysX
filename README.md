@@ -140,11 +140,11 @@ The research surface still includes a LangGraph/deepagents-style multi-agent sta
 
 Use `OPENAI_API_KEY` only in the research backend environment. The optional supervisor keeps scratch files in per-run memory and reads the packaged skills through a read-only mount. Both package and direct-script entry points use the same graph. `POST /stream` accepts a JSON query and optional boolean `mcp_enabled`. This override applies only to that stream. Responses are server-sent JSON events with `chunk` and `agent` fields followed by `[DONE]`. Use `POST /mcp/toggle` to change the research default.
 
-Run `.venv-research/bin/python -m pytest backend/tests/research_runtime.py -q` for the network-isolated research graph tests.
+Run `.venv-research/bin/python -m pytest backend/tests/research_runtime.py backend/tests/test_fhir_mcp.py -q` to test the research graph and FHIR tools with synthetic models and a loopback service.
 
 ### Chat and MCP
 
-The repo still supports:
+Follow the [research MCP guide](backend/mcp/README.md) to configure `FHIR_BASE_URL` and optional `FHIR_ACCESS_TOKEN` for a synthetic service. Research tool results may enter model context.
 
 - direct chat via `backend/chat_interface.py`
 - MCP-backed tool discovery and execution
