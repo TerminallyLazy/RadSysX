@@ -35,6 +35,7 @@
 - Use async endpoints for I/O boundaries. Offload synchronous local import, volume and DICOM reads from the event loop. Guard all local DICOMweb reads with the signed session and `study.read`. Return 404 while local imaging is disabled.
 - Keep clinical request/response schema in contracts, orchestration in services, persistence in repositories, and archive access behind adapters.
 - Avoid ad hoc `PYTHONPATH` or machine-local dependency shims; make imports and requirements reproducible.
+- FastAPI applies `Cache-Control: no-store` at HTTP response start, including errors and streams. Keep 422 validation details limited to source, type and fixed text. Rejected bodies, extra field names and validation context must stay private.
 - Do not casually log PHI, DICOM tags, FHIR payloads, launch context, or identifiers.
 
 ## Verification

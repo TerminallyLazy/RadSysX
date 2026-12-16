@@ -164,6 +164,8 @@ Research-only imaging/AI experimentation still includes:
 
 ## Key Endpoints
 
+FastAPI marks HTTP responses `Cache-Control: no-store`, including direct desktop requests and handled errors. HTTP 422 validation details include the input source and error type. Rejected field names, bodies and validator context stay private.
+
 ### Clinical
 
 - `GET /api/auth/session`

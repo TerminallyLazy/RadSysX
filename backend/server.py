@@ -3,6 +3,9 @@
 
 from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
@@ -190,6 +193,16 @@ app = FastAPI(title="RadSysX API", lifespan=lifespan)
 research_router = APIRouter()
 
 
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, error: RequestValidationError):
+    # Rejected values and even extra field names can contain private text.
+    detail = [
+        {"loc": issue["loc"][:1], "type": issue["type"], "msg": "Invalid request data."}
+        for issue in error.errors()
+    ]
+    return JSONResponse({"detail": detail}, status_code=422)
+
+
 @app.exception_handler(StudyNotFound)
 async def study_not_found(_request: Request, _error: StudyNotFound):
     return JSONResponse({"detail": "Study was not found on the worklist."}, status_code=404)
@@ -242,7 +255,19 @@ async def _execute_fhir_tool_request(tool_name: str, params: dict[str, Any]) -> 
         return await fhir_server.call_tool(tool_name, params)
     raise ValueError("Unknown FHIR tool.")
 
-# ✅ Enable CORS (Allow frontend to call API)
+
+def private_responses(app: ASGIApp) -> ASGIApp:
+    async def middleware(scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_private(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+            await send(message)
+
+        await app(scope, receive, send_private if scope["type"] == "http" else send)
+
+    return middleware
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"] if settings.allow_wildcard_cors else settings.allowed_origins,
@@ -250,6 +275,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_middleware(private_responses)
 
 # Define request models
 class QueryRequest(BaseModel):
@@ -326,7 +353,7 @@ async def stream(request: Request):
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(
-        event_generator(), media_type="text/event-stream", headers={"Cache-Control": "no-store"},
+        event_generator(), media_type="text/event-stream",
     )
 
 
@@ -412,11 +439,10 @@ def _require_session(request: Request, scope: str = "study.read") -> SessionClai
     return session
 
 
-async def _require_local_dicomweb(request: Request, response: Response) -> None:
+async def _require_local_dicomweb(request: Request) -> None:
     if not settings.local_imaging_enabled:
         raise HTTPException(status_code=404, detail="Local DICOMweb is not enabled for this runtime.")
     _require_session(request)
-    response.headers["Cache-Control"] = "no-store"
 
 
 def _parse_frame_numbers(value: str) -> list[int]:
@@ -452,7 +478,7 @@ def _multipart_related_response(payload: LocalDicomPayload, content_type: str) -
     return StreamingResponse(
         content(),
         media_type=f'multipart/related; type="{content_type}"; boundary={boundary}',
-        headers={"Cache-Control": "no-store", "Content-Length": str(size)},
+        headers={"Content-Length": str(size)},
     )
 
 
@@ -480,7 +506,7 @@ async def clinical_auth_session(http_request: Request) -> SessionResponse:
 async def authorize_dicomweb(request: Request) -> Response:
     """Authorize a read-only archive proxy request without disclosing credentials."""
     _require_session(request, "study.read")
-    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+    return Response(status_code=204)
 
 
 @app.post("/api/auth/logout")
@@ -636,7 +662,7 @@ async def get_local_imaging_asset_preview(
         axis=axis,
         slice_index=slice_index,
     )
-    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    headers = {"X-Content-Type-Options": "nosniff"}
     if isinstance(preview.content, Path):
         return FileResponse(preview.content, media_type=preview.media_type, headers=headers)
     return Response(content=preview.content, media_type=preview.media_type, headers=headers)
@@ -779,7 +805,6 @@ async def get_biomedparse_demo_mask(run_id: str, http_request: Request):
         biomedparse_demo_artifact_path(run_id, "mask.npz"),
         media_type="application/octet-stream",
         filename=f"{run_id}-mask.npz",
-        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -791,7 +816,6 @@ async def get_biomedparse_demo_preview(run_id: str, http_request: Request):
         biomedparse_demo_artifact_path(run_id, "preview.png"),
         media_type="image/png",
         filename=f"{run_id}-preview.png",
-        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -896,7 +920,7 @@ async def chat_stream(request: ChatRequest):
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(
-        stream_generator(), media_type="text/event-stream", headers={"Cache-Control": "no-store"},
+        stream_generator(), media_type="text/event-stream",
     )
 
 

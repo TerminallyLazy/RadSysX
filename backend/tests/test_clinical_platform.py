@@ -221,6 +221,24 @@ def make_test_zip_bytes(entries: list[tuple[str, bytes]]) -> bytes:
     return output.getvalue()
 
 
+def test_private_responses_reject_caching_and_omit_rejected_inputs():
+    browser = TestClient(app)
+    marker = "synthetic-private-report"
+    rejected = browser.post("/api/reports/draft", json={"impression": marker, marker: marker})
+    assert rejected.status_code == 422
+    assert marker not in rejected.text
+    assert isinstance(rejected.json()["detail"], list)
+    denied = browser.get("/api/worklist")
+    assert denied.status_code == 401
+    issued = browser.post("/api/auth/local-login", json={"username": "demo-radiologist"})
+    session = browser.get("/api/auth/session")
+    worklist = browser.get("/api/worklist")
+    assert session.json()["authenticated"] is True
+    assert worklist.status_code == 200
+    for response in (denied, issued, session, worklist, rejected):
+        assert response.headers["cache-control"] == "no-store"
+
+
 def test_auth_session_lifecycle() -> None:
     unauthenticated = client.get("/api/auth/session")
     assert unauthenticated.status_code == 200
