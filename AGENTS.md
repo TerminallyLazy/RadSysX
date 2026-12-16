@@ -43,12 +43,14 @@ Last updated: 2026-12-16
 
 - Use Node.js 24+ (root `.nvmrc`) and Git. The root npm lockfile owns RadSysX and the React 19 shell. `viewer/ohif-build/pnpm-lock.yaml` owns the pinned upstream OHIF build including its React runtime.
 
+- Keep default npm peer resolution enabled for the imaging stack. After upgrading an older checkout, run `npm ci` at the root and verify `npm ls --all`.
+
 - Clinical-first local bootstrap:
   - `python3 -m venv .venv`
   - `. .venv/bin/activate`
   - `python3 -m pip install --upgrade pip`
   - `python3 -m pip install -r backend/requirements-clinical.txt`
-  - `npm install --legacy-peer-deps`
+  - `npm install`
 - Desktop fast-path bootstrap:
   - `npm run desktop`
   - This checks the desktop bootstrap, runs the cross-platform bootstrap helper if setup is incomplete, then opens Electron directly to OHIF local mode at `/viewer/local`.
@@ -240,7 +242,7 @@ Last updated: 2026-12-16
 - Fast local desktop path:
   - Run `npm run desktop` from the repo root.
   - The user-facing desktop launcher first runs the non-mutating bootstrap check, runs `npm run desktop:bootstrap` if setup is incomplete, then opens the Electron app.
-  - `npm run desktop:bootstrap` remains the explicit cross-platform Node helper that uses the selected Python virtual environment or creates `.venv`, installs the clinical plus AI requirements, runs workspace `npm install --legacy-peer-deps`, and then runs desktop doctor; use `npm run desktop:bootstrap -- --check` or `npm run desktop -- --check-only` to verify an existing bootstrap without reinstalling dependencies.
+  - `npm run desktop:bootstrap` remains the explicit cross-platform Node helper that uses the selected Python virtual environment or creates `.venv`, installs the clinical plus AI requirements, runs workspace `npm install`, and then runs desktop doctor; use `npm run desktop:bootstrap -- --check` or `npm run desktop -- --check-only` to verify an existing bootstrap without reinstalling dependencies.
   - Use `npm run desktop:run` only for a lower-level direct Electron run after setup is known good.
   - Electron exposes one local origin, usually `http://127.0.0.1:3000`, and internally supervises FastAPI, a stamped production Next.js standalone shell, and the generated OHIF viewer bridge.
   - Desktop runtime, doctor, bootstrap, and smoke helpers resolve the repo-local venv Python using platform-specific paths (`.venv/bin/python` on Unix-like hosts, `.venv/Scripts/python.exe` on Windows) and accept a virtual environment interpreter through `RADSYSX_DESKTOP_PYTHON` or `PYTHON`. A base Python 3.12 interpreter can create a missing `.venv`. Bootstrap never installs to the system Python. Desktop smokes use disposable profiles and isolated pilot data.

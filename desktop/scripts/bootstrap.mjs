@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { publicChildEnvironment } from "../src/environment.mjs";
 import { venvPython } from "../src/python.mjs";
 import { inspectAiDependencies } from "./ai-dependencies.mjs";
-import { npmInstallEnvironment } from "./npm-environment.mjs";
+import { checkWorkspaceDependencies, npmInstallEnvironment } from "./npm-environment.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopRoot = path.resolve(scriptDir, "..");
@@ -30,7 +30,7 @@ async function main() {
   await run("pip", pythonPath, ["-m", "pip", "--require-virtualenv", "install", "--upgrade", "pip"]);
   await run("python-deps", pythonPath, ["-m", "pip", "--require-virtualenv", "install", "-r", requirementsPath]);
   await run("python-consistency", pythonPath, ["-m", "pip", "check"]);
-  await run("npm", npmCommand(), ["install", "--legacy-peer-deps"]);
+  await run("npm", npmCommand(), ["install"]);
   await run("doctor", npmCommand(), ["run", "desktop:doctor"]);
 
   console.log("");
@@ -42,9 +42,7 @@ async function checkBootstrap() {
   console.log(`Python runtime: ${pythonPath}`);
   assertFile(requirementsPath, "Desktop AI and clinical requirements file");
   assertFile(pythonPath, "Virtualenv Python");
-  assertDirectory(path.join(workspaceRoot, "node_modules"), "Workspace node_modules");
-  assertDirectory(path.join(workspaceRoot, "node_modules", "electron"), "Electron dependency");
-  assertDirectory(path.join(workspaceRoot, "node_modules", "@openai", "codex"), "Codex subscription runtime");
+  checkWorkspaceDependencies(workspaceRoot);
   const { mismatches } = inspectAiDependencies(pythonPath, workspaceRoot);
   if (mismatches.length) throw new Error(`Python AI dependencies do not match the repository pins: ${mismatches.join("; ")}. Run npm run desktop:bootstrap.`);
   await run("python-imports", pythonPath, [
@@ -87,12 +85,6 @@ function npmCommand() {
 function assertFile(filePath, label) {
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
     throw new Error(`${label} was not found at ${filePath}`);
-  }
-}
-
-function assertDirectory(directoryPath, label) {
-  if (!fs.existsSync(directoryPath) || !fs.statSync(directoryPath).isDirectory()) {
-    throw new Error(`${label} was not found at ${directoryPath}`);
   }
 }
 

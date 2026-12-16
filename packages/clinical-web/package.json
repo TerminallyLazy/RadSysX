@@ -14,6 +14,7 @@
     "./client": "./src/client.ts",
     "./contracts": "./src/contracts.ts",
     "./ai-live": "./src/ai-live.ts",
+    "./exploration": "./src/exploration.ts",
     "./env": "./src/env.ts"
   }
 }

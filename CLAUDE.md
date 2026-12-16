@@ -20,6 +20,7 @@ The OHIF app also serves `/viewer/fhir-viewer` for FHIR R4 imaging discovery thr
 - Preferred host: native Linux
 - Do not assume WSL, Windows paths, Docker Desktop behavior, or machine-local temp dependency hacks
 - Prefer `.venv` for Python deps and workspace-managed Node deps rooted at the repo `package-lock.json`
+- Use default npm peer resolution. Run `npm ci` at the root after upgrading and verify the imaging peers with `npm ls --all`.
 - Fastest local app path: `npm run desktop`; it checks bootstrap, repairs setup when allowed, and opens OHIF local-start first
 - After initial recon on the Linux host, wait for the user's first Linux runtime test report before widening the change scope
 

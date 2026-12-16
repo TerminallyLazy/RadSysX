@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useState } from 'react';
 import { CoreViewer, type CoreViewerProps } from '@/components/core/CoreViewer';
-import { getCache, getImageLoader, getVolumeLoader } from '@/lib/utils/cornerstoneInit';
+import { getCornerstone } from '@/lib/utils/cornerstoneInit';
 
 interface AdvancedViewerProps extends Pick<CoreViewerProps,
   'imageIds' | 'onError' | 'activeTool' | 'enableSync' | 'loadSignal' | 'onReady'> {
@@ -25,7 +25,7 @@ export function AdvancedViewer({
 
     async function load(images: string[]) {
       if (images.length < 3) throw new Error('Insufficient slices');
-      const [loader, cache, imageLoader] = await Promise.all([getVolumeLoader(), getCache(), getImageLoader()]);
+      const { core: { cache, imageLoader, volumeLoader } } = await getCornerstone();
       // Local WADO-URI files have no separate metadata endpoint.
       for (let i = 0; i < images.length; i += 8) {
         if (cancelled) return;
@@ -35,7 +35,7 @@ export function AdvancedViewer({
       release = () => {
         if (cache.getVolumeLoadObject(id)) cache.removeVolumeLoadObject(id);
       };
-      const shared = await loader.createAndCacheVolume(id, { imageIds: images });
+      const shared = await volumeLoader.createAndCacheVolume(id, { imageIds: images });
       if (cancelled) return release();
       shared.load();
       const modality = shared.metadata.Modality;

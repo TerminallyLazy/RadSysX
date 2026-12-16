@@ -31,7 +31,7 @@ fi
 
 if [[ $mode != backend ]]; then
     if [[ ! -x node_modules/.bin/next && ! -x frontend/node_modules/.bin/next ]]; then
-        npm install --legacy-peer-deps
+        npm install
     fi
     export NEXT_PUBLIC_RADSYSX_APP_MODE="${NEXT_PUBLIC_RADSYSX_APP_MODE-${RADSYSX_APP_MODE-research}}"
     export NEXT_PUBLIC_BACKEND_URL="${NEXT_PUBLIC_BACKEND_URL-http://localhost:8000}"

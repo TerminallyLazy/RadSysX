@@ -1,6 +1,6 @@
 /** Compile-only checks against the authoritative shared browser contracts. */
 import type { AISidebarSessionResponse, AISidebarSessionCreateRequest, AISidebarProvider, AICredentialStatusResponse } from '@radsysx/clinical-web/contracts';
-import type { AILiveEvent, AILiveClientEvent } from '@radsysx/clinical-web';
+import type { AILiveEvent, AILiveClientEvent } from '@radsysx/clinical-web/ai-live';
 import type { ViewerContext, Session, ServerEvent, ProviderProfile, ScreenSharing, ScreenStatus, AICredentialStatusResponse as ViewerCredentialStatus } from '../assets/live/protocol';
 
 type Assert<T extends true> = T;
@@ -39,7 +39,7 @@ type EvidenceRetryRequestComplete = Assert<ViewerEvidence.EvidenceRetryRequest e
 type EvidenceReviewAvailabilityMatches = Assert<SharedEvidence.EvidenceReviewAvailability extends ViewerEvidence.EvidenceReviewAvailability ? true : false>;
 type EvidenceReviewAvailabilityComplete = Assert<ViewerEvidence.EvidenceReviewAvailability extends SharedEvidence.EvidenceReviewAvailability ? true : false>;
 
-import type { ObservationResult as SharedObservation, TaskSnapshot as SharedTask } from '@radsysx/clinical-web';
+import type { ObservationResult as SharedObservation, TaskSnapshot as SharedTask } from '@radsysx/clinical-web/exploration';
 import type { ObservationResult as ViewerObservation, TaskSnapshot as ViewerTask } from '../assets/live/protocol';
 type ObservationMatches = Assert<SharedObservation extends ViewerObservation ? true : false>;
 type ObservationComplete = Assert<ViewerObservation extends SharedObservation ? true : false>;

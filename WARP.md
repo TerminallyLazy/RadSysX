@@ -31,7 +31,7 @@ Keep the desktop and research dependencies in separate Python 3.12 virtual envir
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install -r backend/requirements-clinical.txt
-npm install --legacy-peer-deps
+npm install
 python3 -m compileall backend/clinical backend/server.py backend/radsysx.py
 python3 -m pytest backend/tests/test_clinical_platform.py
 npm run type-check --workspace frontend

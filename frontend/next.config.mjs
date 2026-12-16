@@ -23,7 +23,6 @@ const nextConfig = {
     '@cornerstonejs/core',
     '@cornerstonejs/tools',
     '@cornerstonejs/dicom-image-loader',
-    '@icr/polyseg-wasm',
   ],
 
   // Keep other experimental opts minimal to avoid deprecation warnings
@@ -43,7 +42,7 @@ const nextConfig = {
       stream: 'stream-browserify',
       // Client-side polyfills for Cornerstone3D and DICOM dependencies
       buffer: 'buffer',
-      'process/browser': 'process/browser',
+      'process/browser': 'process/browser.js',
       util: {
         browser: 'util',
         node: 'node:util',
@@ -82,7 +81,7 @@ const nextConfig = {
       config.resolve.fallback = {
         ...config.resolve.fallback,
         buffer: require.resolve('buffer'),
-        process: require.resolve('process/browser'),
+        process: require.resolve('process/browser.js'),
         path: require.resolve('path-browserify'),
         crypto: false,
         stream: require.resolve('stream-browserify'),
@@ -94,7 +93,7 @@ const nextConfig = {
       config.plugins.push(
         new webpack.ProvidePlugin({
           Buffer: ['buffer', 'Buffer'],
-          process: 'process/browser',
+          process: require.resolve('process/browser.js'),
         })
       );
     }

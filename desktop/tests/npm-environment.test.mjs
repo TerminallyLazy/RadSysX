@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { projectInstallEnvironment } from "../scripts/npm-environment.mjs";
+import { checkWorkspaceDependencies, projectInstallEnvironment } from "../scripts/npm-environment.mjs";
+
+test("desktop setup resolves the installed imaging peers from their consumers", () => {
+  checkWorkspaceDependencies(import.meta.dirname + "/../..");
+});
 
 test("nested npm install restores the identical file policy and retains stricter flags", () => {
   const parent = { PATH: "/bin", npm_config_allow_scripts: "sharp,electron", npm_config_ignore_scripts: "true", RADSYSX_NVIDIA_API_KEY: "private" };

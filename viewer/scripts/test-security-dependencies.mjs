@@ -58,4 +58,5 @@ const index = fs.readFileSync(path.join(viewerRoot, 'dist', 'index.html'), 'utf8
 assert.ok(index.includes('resolveViewerBasePath'), 'minification must not remove the deployment base bootstrap');
 assert.ok(!/window\.PUBLIC_URL\s*=\s*["']\/["']/.test(index), 'no later assignment may reset the viewer base');
 await import('./test-workspace.mjs');
+await import('./test-fhir-datasource.mjs');
 console.log('Security dependency compatibility and build provenance checks passed.');

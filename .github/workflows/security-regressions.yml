@@ -40,7 +40,8 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - run: npm ci --legacy-peer-deps --ignore-scripts
+      - run: npm ci --ignore-scripts
+      - run: npm ls --all > /dev/null
       - run: npm audit
       - run: npm test --workspace @radsysx/clinical-web
       - run: npm test --workspace frontend

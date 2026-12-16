@@ -16,9 +16,10 @@
     "@radsysx/clinical-web": "file:../packages/clinical-web"
   },
   "devDependencies": {
-    "dcmjs": "0.52.0",
+    "@types/node": "^24.19.5",
+    "dcmjs": "1.1.1",
     "http-server": "^14.1.1",
-    "typescript": "^5.3.2",
+    "typescript": "~6.0.3",
     "webpack": "5.113.0"
   }
 }

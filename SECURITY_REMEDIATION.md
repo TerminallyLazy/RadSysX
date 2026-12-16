@@ -20,7 +20,7 @@ Baseline: GitHub reported **29 open Dependabot alerts and 27 open CodeQL alerts*
 Use Node.js 24+, Git, and Python 3.12. First viewer builds download the pinned upstream source and registry dependencies into ignored `viewer/.cache/`; dependency lifecycle scripts are disabled. All build inputs and dependency integrity records are committed under `viewer/ohif-build/`.
 
 ```sh
-npm ci --legacy-peer-deps --ignore-scripts
+npm ci --ignore-scripts
 npm audit
 npm run lint --workspace frontend -- --max-warnings 0
 npm test --workspace frontend

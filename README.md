@@ -288,8 +288,10 @@ python3.12 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install --upgrade pip
 python3 -m pip install -r backend/requirements-clinical.txt
-npm install --legacy-peer-deps
+npm install
 ```
+
+After upgrading an existing checkout, run `npm ci` at the root and check `npm ls --all`. Use npm’s default peer resolution so the research viewer gets its matching Cornerstone metadata and DICOM packages. Run `npm run desktop:bootstrap` if desktop preflight reports missing or outdated dependencies.
 
 Use `.venv` for clinical and desktop dependencies. Keep legacy research in `.venv-research` because its agent and transport pins differ.
 Install Node dependencies from the repo root. The root `package-lock.json` covers the React 19 shell, Electron, and the RadSysX viewer tools. OHIF uses its own pinned React runtime. Run `npm run lint --workspace frontend` and `npm run type-check` to check the web code.
@@ -552,7 +554,7 @@ If you need to test both RadSysX surfaces on the same Linux host, use Python `3.
 2. `. .venv/bin/activate`
 3. `python3 -m pip install --upgrade pip`
 4. `python3 -m pip install -r backend/requirements-ai.txt numpy`
-5. `npm install --legacy-peer-deps`
+5. `npm install`
 6. `npm run desktop -- --check-only`
 7. `npm run desktop:doctor`
 8. `npm run desktop:smoke:launch`

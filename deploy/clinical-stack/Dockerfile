@@ -18,7 +18,7 @@ COPY desktop/package.json desktop/
 COPY frontend/package.json frontend/
 COPY packages/clinical-web/package.json packages/clinical-web/
 COPY viewer/package.json viewer/
-RUN --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps --ignore-scripts --no-fund --no-audit
+RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-fund --no-audit
 
 FROM workspace AS viewer-build
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \

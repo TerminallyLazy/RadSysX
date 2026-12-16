@@ -191,7 +191,7 @@ export function registerPanel(controller: LiveController): void {
           if (action?.startsWith('view-')) { this.showView(action.slice(5) as 'chat' | 'research' | 'review'); }
           else if (action === 'voice-options') {
             if (this.node('session-controls').hidden) {
-              this.voiceOptionsOpen = this.node('voice-options').hidden;
+              this.voiceOptionsOpen = Boolean(this.node('voice-options').hidden);
               if (controller.sidebarView !== 'chat') this.showView('chat');
               else this.render();
             } else this.node('media-controls').querySelector<HTMLButtonElement>('button:enabled')?.focus();

@@ -1,10 +1,10 @@
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { venvPython } from "../src/python.mjs";
+import { checkWorkspaceDependencies } from "./npm-environment.mjs";
 import { inspectAiDependencies } from "./ai-dependencies.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -123,24 +123,11 @@ function checkAiConfiguration() {
 
 function checkNodeDependencies() {
   try {
-    for (const [workspace, dependency] of [
-      ["desktop", "electron"], ["desktop", "@openai/codex/package.json"],
-      ["frontend", "next"],
-      ["viewer", "webpack"], ["viewer", "dcmjs"], ["viewer", "pnpm"],
-    ]) {
-      const workspaceRequire = createRequire(path.join(workspaceRoot, workspace, "package.json"));
-      workspaceRequire.resolve(dependency);
-    }
+    checkWorkspaceDependencies(workspaceRoot);
     pass("Workspace Node dependencies are installed.");
-    return;
   } catch {
-    // npm may hoist dependencies or keep them in the owning workspace.
+    fail("Workspace Node dependencies are incomplete.", "Run: npm install");
   }
-
-  fail(
-    "Workspace Node dependencies are incomplete.",
-    "Run: npm install --legacy-peer-deps",
-  );
 }
 
 function checkViewerDist() {

@@ -6,7 +6,7 @@
 
 ## Ownership
 
-- Owns `package.json` and `src/client.ts`, `src/contracts.ts`, `src/env.ts`, `src/index.ts`, and `src/ai-live.ts`.
+- Owns `package.json` and `src/client.ts`, `src/contracts.ts`, `src/env.ts`, `src/index.ts`, `src/ai-live.ts`, and `src/exploration.ts`. Browser-only consumers can import types directly from the `/ai-live` and `/exploration` package exports.
 
 ## Local Contracts
 

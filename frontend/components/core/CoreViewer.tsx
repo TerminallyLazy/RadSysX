@@ -1,15 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import {
-  createToolGroup,
-  setActiveToolInGroup,
-  getRenderingEngineInstance,
-  getEnums,
-  addViewportToGlobalSync,
-  removeViewportFromGlobalSync,
-  type UiToolType,
-} from '@/lib/utils/cornerstoneInit';
+import { getCornerstone, mountViewport, type UiToolType } from '@/lib/utils/cornerstoneInit';
 import type { Types as CoreTypes } from '@cornerstonejs/core';
 
 export type CoreViewerMode = 'stack' | 'volume3d' | 'multiplanar';
@@ -35,10 +27,9 @@ export function CoreViewer({
   className = '', orientation = 'AXIAL', enableSync = true, onReady, loadSignal,
 }: CoreViewerProps) {
   const elementRef = useRef<HTMLDivElement>(null);
-  const [viewport, setViewport] = useState<CoreTypes.IViewport>();
+  const [mounted, setMounted] = useState<ReturnType<typeof mountViewport>>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
-  const toolGroupId = `toolgroup-${viewportId}`;
 
   const ready = useEffectEvent((id: string, mounted: boolean) => onReady(id, mounted));
   const loaded = useEffectEvent((success: boolean) => onImageLoaded?.(success));
@@ -51,72 +42,56 @@ export function CoreViewer({
     const element = elementRef.current;
     if (!element) return;
     let cancelled = false;
+    let current: ReturnType<typeof mountViewport> | undefined;
     let observer: ResizeObserver | undefined;
-    let release: (() => void) | undefined;
 
     async function setup(target: HTMLDivElement) {
-      const [engine, enums, group] = await Promise.all([
-        getRenderingEngineInstance(), getEnums(), createToolGroup(toolGroupId),
-      ]);
+      const runtime = await getCornerstone();
       if (cancelled) return;
-      const { ViewportType, OrientationAxis } = enums.csCore;
+      const { ViewportType, OrientationAxis } = runtime.core.Enums;
       const config: CoreTypes.PublicViewportInput = { viewportId, element: target, type: ViewportType.STACK };
       if (mode === 'multiplanar') {
         config.type = ViewportType.ORTHOGRAPHIC;
         config.defaultOptions = { orientation: OrientationAxis[orientation] };
       }
       if (mode === 'volume3d') config.type = ViewportType.VOLUME_3D;
-
-      if (engine.getViewport(viewportId)) engine.disableElement(viewportId);
-      engine.enableElement(config);
-      const owned = engine.getViewport(viewportId);
-      release = () => {
-        if (engine.getViewport(viewportId) !== owned) return;
-        if (enableSync) removeViewportFromGlobalSync(viewportId, engine.id);
-        group.removeViewports(engine.id, viewportId);
-        engine.disableElement(viewportId);
-      };
-      group.addViewport(viewportId, engine.id);
-      if (enableSync) addViewportToGlobalSync(viewportId, engine.id, mode === 'stack');
-
-      const measure = () => {
-        if (cancelled || target.clientWidth <= 10 || target.clientHeight <= 10) return;
-        observer?.disconnect();
-        setViewport(owned);
-        setError(undefined);
-        ready(viewportId, true);
-      };
-      observer = new ResizeObserver(measure);
-      observer.observe(target);
-      measure();
+      current = mountViewport(runtime, config, enableSync);
+      setMounted(current);
+      setError(undefined);
+      ready(viewportId, true);
     }
 
-    void setup(element).catch(() => {
-      if (!cancelled) fail('Could not initialize the viewport.');
-    });
+    const start = () => {
+      if (cancelled || element.clientWidth <= 10 || element.clientHeight <= 10) return;
+      observer?.disconnect();
+      void setup(element).catch(() => {
+        if (!cancelled) fail('Could not initialize the viewport.');
+      });
+    };
+    observer = new ResizeObserver(start);
+    observer.observe(element);
+    start();
     return () => {
       cancelled = true;
       observer?.disconnect();
       ready(viewportId, false);
-      release?.();
+      current?.release();
     };
-  }, [viewportId, mode, orientation, enableSync, toolGroupId]);
+  }, [viewportId, mode, orientation, enableSync]);
 
   useEffect(() => {
-    if (!viewport) return;
-    let cancelled = false;
-    void setActiveToolInGroup(toolGroupId, activeTool).catch(() => {
-      if (!cancelled) fail('Could not activate this tool.');
+    if (!mounted) return;
+    const frame = requestAnimationFrame(() => {
+      try { mounted.activate(activeTool); }
+      catch { fail('Could not activate this tool.'); }
     });
-    return () => { cancelled = true; };
-  }, [viewport, activeTool, toolGroupId]);
+    return () => cancelAnimationFrame(frame);
+  }, [mounted, activeTool]);
 
   useEffect(() => {
-    if (!loadSignal || !viewport || (mode === 'stack' ? !imageIds?.length : !volumeId)) return;
+    if (!loadSignal || !mounted || mounted.released || (mode === 'stack' ? !imageIds?.length : !volumeId)) return;
     let cancelled = false;
     async function load(target: CoreTypes.IViewport) {
-      const engine = await getRenderingEngineInstance();
-      if (cancelled || engine.getViewport(viewportId) !== target) return;
       setLoading(true);
       setError(undefined);
       if (mode === 'stack' && imageIds) {
@@ -126,20 +101,20 @@ export function CoreViewer({
         await volume.setVolumes([{ volumeId }]);
         if (!cancelled && preset) volume.setProperties({ preset });
       }
-      if (cancelled || engine.getViewport(viewportId) !== target) return;
+      if (cancelled) return;
       target.resetCamera();
       target.render();
       setLoading(false);
       loaded(true);
     }
-    void load(viewport).catch(() => {
+    void load(mounted.viewport).catch(() => {
       if (cancelled) return;
       setLoading(false);
       fail('Could not load the selected images.');
       loaded(false);
     });
     return () => { cancelled = true; };
-  }, [imageIds, loadSignal, mode, preset, viewport, viewportId, volumeId]);
+  }, [imageIds, loadSignal, mode, preset, mounted, volumeId]);
 
   return (
     <div
