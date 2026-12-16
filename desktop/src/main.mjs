@@ -8,6 +8,7 @@ import net from "node:net";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { frontendBuildFingerprint } from "./frontend-build.mjs";
 import { pythonCommand } from "./python.mjs";
 import { serviceEnvironment } from "./environment.mjs";
 import { StudyCapture } from "./study-capture.mjs";
@@ -545,28 +546,13 @@ function isNewerThan(sourcePath, targetPath) {
   }
 }
 
-function frontendBuildSettings(env) {
-  return {
-    nextPublicBackendUrl: env.NEXT_PUBLIC_BACKEND_URL,
-    nextPublicViewerBaseUrl: env.NEXT_PUBLIC_VIEWER_BASE_URL,
-    nextPublicRadsysxAppMode: env.NEXT_PUBLIC_RADSYSX_APP_MODE,
-  };
-}
-
-function readFrontendBuildStamp() {
+function frontendBuildMatches(fingerprint) {
+  if (!fs.existsSync(frontendBuildId) || !fs.existsSync(frontendStandaloneServer)) return false;
   try {
-    return JSON.parse(fs.readFileSync(frontendDesktopBuildStamp, "utf-8"));
+    return JSON.parse(fs.readFileSync(frontendDesktopBuildStamp, "utf8")).fingerprint === fingerprint;
   } catch {
-    return null;
-  }
-}
-
-function frontendBuildMatches(env) {
-  if (!fs.existsSync(frontendBuildId) || !fs.existsSync(frontendStandaloneServer)) {
     return false;
   }
-  const current = readFrontendBuildStamp();
-  return JSON.stringify(current) === JSON.stringify(frontendBuildSettings(env));
 }
 
 function syncFrontendStandaloneAssets({ force = false } = {}) {
@@ -578,7 +564,10 @@ function syncFrontendStandaloneAssets({ force = false } = {}) {
 
   if (fs.existsSync(frontendPublicSource) && (force || !fs.existsSync(frontendPublicTarget))) {
     fs.rmSync(frontendPublicTarget, { force: true, recursive: true });
-    fs.cpSync(frontendPublicSource, frontendPublicTarget, { recursive: true });
+    fs.cpSync(frontendPublicSource, frontendPublicTarget, {
+      recursive: true,
+      filter: source => source !== path.join(frontendPublicSource, "uploads"),
+    });
   }
 }
 
@@ -588,7 +577,8 @@ async function ensureFrontendBuild(env) {
     return;
   }
 
-  if (process.env.RADSYSX_DESKTOP_REBUILD_FRONTEND !== "1" && frontendBuildMatches(env)) {
+  const fingerprint = frontendBuildFingerprint(workspaceRoot, env);
+  if (process.env.RADSYSX_DESKTOP_REBUILD_FRONTEND !== "1" && frontendBuildMatches(fingerprint)) {
     syncFrontendStandaloneAssets();
     appendLog("frontend", "using existing desktop Next.js production build");
     return;
@@ -601,7 +591,7 @@ async function ensureFrontendBuild(env) {
   });
   syncFrontendStandaloneAssets({ force: true });
   fs.mkdirSync(path.dirname(frontendDesktopBuildStamp), { recursive: true });
-  fs.writeFileSync(frontendDesktopBuildStamp, JSON.stringify(frontendBuildSettings(env), null, 2), "utf-8");
+  fs.writeFileSync(frontendDesktopBuildStamp, JSON.stringify({ fingerprint }, null, 2), "utf-8");
 }
 
 function frontendService(frontendPort) {

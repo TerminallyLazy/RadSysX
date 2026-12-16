@@ -357,7 +357,6 @@ async function startDesktopRuntime() {
     RADSYSX_DESKTOP_BACKEND_PORT: String(backendPort),
     RADSYSX_LOCAL_IMAGING_ENABLED: "true",
     RADSYSX_DESKTOP_SMOKE_HIDDEN: studyExplorationSmoke ? "1" : process.env.RADSYSX_DESKTOP_SMOKE_HIDDEN ?? "0",
-    RADSYSX_DESKTOP_REBUILD_FRONTEND: process.env.RADSYSX_DESKTOP_REBUILD_FRONTEND ?? "1",
     ...(aiViewerSmoke || audioPlaybackSmoke || visionSmoke ? {
       RADSYSX_APP_MODE: "pilot", RADSYSX_AI_ENABLED: "true", RADSYSX_GEMINI_API_KEY: "synthetic-unused-key",
       RADSYSX_OPENAI_API_KEY: "synthetic-unused-key",

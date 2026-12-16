@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { frontendBuildFingerprint } from "../src/frontend-build.mjs";
 import { venvPython } from "../src/python.mjs";
 import { smokeEnvironment } from "../scripts/smoke-environment.mjs";
 
@@ -37,4 +38,28 @@ test("smoke runs keep clinical, imaging, credential and evidence data in their d
   }
   assert.equal(env.RADSYSX_APP_MODE, "pilot");
   assert.equal(env.RADSYSX_OPENAI_API_KEY, undefined);
+});
+
+test("the desktop stamp tracks shell and shared sources without reading generated files or uploads", t => {
+  const root = temporaryDirectory(t);
+  const write = (name, value) => {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), value);
+  };
+  const fingerprint = env => frontendBuildFingerprint(root, { NEXT_PUBLIC_RADSYSX_APP_MODE: "pilot", ...env });
+  const original = fingerprint();
+  for (const name of ["frontend/.next/static/file.js", "frontend/public/uploads/example.dcm", "frontend/.env.local"]) {
+    write(name, "ignored");
+  }
+  assert.equal(fingerprint({ RADSYSX_DESKTOP_PORT: "3400" }), original);
+  assert.notEqual(fingerprint({ NEXT_PUBLIC_RADSYSX_APP_MODE: "clinical" }), original);
+  for (const name of ["frontend/app/worklist/page.tsx", "frontend/next.config.js", "frontend/public/logo.png", "packages/clinical-web/src/client.ts", "package-lock.json"]) {
+    write(name, "first");
+    const first = fingerprint();
+    assert.notEqual(first, original, name);
+    write(name, "other");
+    assert.notEqual(fingerprint(), first, name);
+    fs.unlinkSync(path.join(root, name));
+    assert.equal(fingerprint(), original, name);
+  }
 });
