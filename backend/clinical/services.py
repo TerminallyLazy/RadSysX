@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
 from fastapi import HTTPException
+from fastapi.concurrency import run_in_threadpool
 
 from .config import ClinicalPlatformSettings
 from .contracts import (
@@ -86,7 +87,7 @@ class ClinicalPlatformService:
         scopes = list(dict.fromkeys(request.requested_scopes or actor.scopes))
         if "study.read" not in scopes or not set(scopes).issubset(actor.scopes):
             raise HTTPException(status_code=403, detail="Invalid viewer permissions.")
-        worklist_row = self._repository.get_worklist_row(request.study_instance_uid)
+        worklist_row = await run_in_threadpool(self._repository.get_worklist_row, request.study_instance_uid)
         if worklist_row is None:
             raise HTTPException(status_code=404, detail="Study was not found on the worklist.")
 
@@ -106,16 +107,11 @@ class ClinicalPlatformService:
             scopes=scopes,
         )
         signature = self._sign_context(context)
-        launch_token = self._repository.create_launch_session(
+        launch_token = await run_in_threadpool(
+            self._repository.create_launch_session,
             context=context,
-            actor_user_id=actor.username,
-            actor_role=actor.primary_role,
             signature=signature,
-        )
-        viewer_url = self._build_viewer_launch_url(launch_token)
-
-        self._repository.add_audit_event(
-            self._build_audit_event(
+            event=self._build_audit_event(
                 actor_user_id=actor.username,
                 actor_role=actor.primary_role,
                 action=AuditAction.OPEN_STUDY,
@@ -125,8 +121,9 @@ class ClinicalPlatformService:
                 resource_id=request.study_instance_uid,
                 trace_id=request.trace_id,
                 source_ip=source_ip,
-            )
+            ),
         )
+        viewer_url = self._build_viewer_launch_url(launch_token)
 
         return ImagingLaunchResponse(
             context=context,
@@ -141,7 +138,7 @@ class ClinicalPlatformService:
         actor: SessionClaims,
         source_ip: str,
     ) -> ImagingLaunchResolveResponse:
-        session = self._repository.get_launch_session(launch_token)
+        session = await run_in_threadpool(self._repository.get_launch_session, launch_token)
         if (
             session is None
             or session.actor_user_id != actor.username
@@ -155,7 +152,8 @@ class ClinicalPlatformService:
             raise HTTPException(status_code=403, detail="Viewer permissions are no longer available.")
 
         study_wado_rs_uri = self._public_study_wado_uri(session.context.study_instance_uid)
-        self._repository.record_launch_resolution(
+        await run_in_threadpool(
+            self._repository.record_launch_resolution,
             launch_token,
             self._build_audit_event(
                 actor_user_id=actor.username,
@@ -238,28 +236,21 @@ class ClinicalPlatformService:
         actor: SessionClaims,
         source_ip: str,
     ) -> ReportRecord:
+        final = request.status in {ReportStatus.FINAL, ReportStatus.AMENDED}
+        event = self._build_audit_event(
+            actor_user_id=actor.username,
+            actor_role=actor.primary_role,
+            action=AuditAction.FINALIZE_REPORT if final else AuditAction.SAVE_REPORT,
+            study_instance_uid=request.study_instance_uid,
+            resource_type=ResourceType.REPORT,
+            resource_id=request.report_id or f"report-{uuid4()}",
+            trace_id=request.trace_id,
+            source_ip=source_ip,
+        )
         try:
-            record = self._repository.save_report(request, author_user_id=actor.username)
+            return self._repository.save_report(request, event=event)
         except ReportStudyConflict as exc:
             raise HTTPException(status_code=409, detail="Report does not belong to this study.") from exc
-        audit_action = (
-            AuditAction.FINALIZE_REPORT
-            if request.status in {ReportStatus.FINAL, ReportStatus.AMENDED}
-            else AuditAction.SAVE_REPORT
-        )
-        self._repository.add_audit_event(
-            self._build_audit_event(
-                actor_user_id=actor.username,
-                actor_role=actor.primary_role,
-                action=audit_action,
-                study_instance_uid=request.study_instance_uid,
-                resource_type=ResourceType.REPORT,
-                resource_id=record.report_id,
-                trace_id=request.trace_id,
-                source_ip=source_ip,
-            )
-        )
-        return record
 
     def submit_ai_job(
         self,
@@ -273,20 +264,19 @@ class ClinicalPlatformService:
                 detail="Active triage mode is disabled until governance approval is recorded.",
             )
 
-        record = self._repository.create_ai_job(request, requested_by=actor.username)
-        self._repository.add_audit_event(
-            self._build_audit_event(
+        return self._repository.create_ai_job(
+            request,
+            event=self._build_audit_event(
                 actor_user_id=actor.username,
                 actor_role=actor.primary_role,
                 action=AuditAction.RUN_AI,
                 study_instance_uid=request.study_instance_uid,
                 resource_type=ResourceType.AI_JOB,
-                resource_id=record.job_id,
+                resource_id=f"job-{uuid4()}",
                 trace_id=request.trace_id,
                 source_ip=source_ip,
-            )
+            ),
         )
-        return record
 
     async def store_derived_results(
         self,

@@ -14,6 +14,7 @@
 
 - Backend-issued signed session cookies are the source of actor identity until real OIDC replaces local auth.
 - Launch scopes come from signed claims. Validate requested subsets, actor, role, signature and expiry before updating resolution time and inserting its audit event in one transaction. Viewer feature flags mirror launch permissions. QA gets `study.read`, `report.read` and `audit.read`. The radiologist personas additionally get `study.import`, `report.write`, `derived.write` and `ai.run`. Keep reports bound to their original study.
+- Launch issuance, launch resolution, report saves and queued AI jobs must each commit with the corresponding audit event. Require an existing study. Only seeding or the governed import path can register a worklist row. Keep database-bound route work off the main event loop.
 - Do not accept browser-supplied `role`, `user_id`, `requestedBy`, or equivalent actor identity for governed APIs.
 - Keep launch sessions opaque. PHI-bearing context must be resolved server-side and not encoded directly into viewer URLs.
 - Keep DICOM SR/SEG and other derived object writeback mediated by the backend, including STOW via `POST /api/derived-results/stow`.

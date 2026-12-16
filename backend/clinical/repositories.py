@@ -36,6 +36,10 @@ from .models import (
 )
 
 
+class StudyNotFound(LookupError):
+    """The clinical operation requires a registered study."""
+
+
 class ReportStudyConflict(ValueError):
     """The report identifier is already bound to another study."""
 
@@ -97,26 +101,25 @@ class ClinicalRepository:
         self,
         *,
         context,
-        actor_user_id: str,
-        actor_role: str,
+        event: AuditEvent,
         signature: str,
     ) -> str:
-        with self._session_factory() as session:
-            study = self._ensure_study(session, context.study_instance_uid)
+        with self._session_factory.begin() as session:
+            study = self._require_study(session, context.study_instance_uid)
             launch_token = f"launch-{uuid4()}"
             session.add(
                 ImagingLaunchSessionModel(
                     launch_token=launch_token,
                     study_instance_uid=study.study_instance_uid,
-                    actor_user_id=actor_user_id,
-                    actor_role=actor_role,
+                    actor_user_id=event.actor_user_id,
+                    actor_role=event.actor_role,
                     signature=signature,
                     context_json=context.model_dump(by_alias=True),
                     expires_at=parse_iso_z(context.expires_at),
                     created_at=utc_now(),
                 )
             )
-            session.commit()
+            session.add(self._audit_model(event))
             return launch_token
 
     def get_launch_session(self, launch_token: str) -> LaunchSessionRecord | None:
@@ -149,19 +152,19 @@ class ClinicalRepository:
         self,
         request: ReportDraftRequest,
         *,
-        author_user_id: str,
+        event: AuditEvent,
     ) -> ReportRecord:
-        with self._session_factory() as session:
+        with self._session_factory.begin() as session:
             model = session.get(ReportModel, request.report_id) if request.report_id else None
             if model is not None and model.study_instance_uid != request.study_instance_uid:
                 raise ReportStudyConflict()
-            study = self._ensure_study(session, request.study_instance_uid)
+            study = self._require_study(session, request.study_instance_uid)
             now = utc_now()
             request_status = self._enum_value(request.status)
 
             if model is None:
                 model = ReportModel(
-                    report_id=request.report_id or f"report-{uuid4()}",
+                    report_id=event.resource_id,
                     study_instance_uid=study.study_instance_uid,
                     created_at=now,
                 )
@@ -170,8 +173,7 @@ class ClinicalRepository:
             model.study_instance_uid = study.study_instance_uid
             model.diagnostic_report_id = request.diagnostic_report_id
             model.status = request_status
-            model.author_user_id = author_user_id
-            model.reviewer_user_id = request.reviewer_user_id
+            model.author_user_id = event.actor_user_id
             model.findings_summary = request.findings_summary
             model.impression = request.impression
             model.derived_object_refs = request.derived_object_refs
@@ -188,21 +190,20 @@ class ClinicalRepository:
             study.review_status = study_status
             study.last_updated_at = now
 
-            session.commit()
-            session.refresh(model)
+            session.add(self._audit_model(event))
             return self._to_report_record(model)
 
     def create_ai_job(
         self,
         request: AIJobCreateRequest,
         *,
-        requested_by: str,
+        event: AuditEvent,
     ) -> AIJobRecord:
-        with self._session_factory() as session:
-            study = self._ensure_study(session, request.study_instance_uid)
+        with self._session_factory.begin() as session:
+            study = self._require_study(session, request.study_instance_uid)
             now = utc_now()
             model = AIJobModel(
-                job_id=f"job-{uuid4()}",
+                job_id=event.resource_id,
                 study_instance_uid=study.study_instance_uid,
                 series_instance_uid=request.series_instance_uid,
                 kind=self._enum_value(request.kind),
@@ -210,15 +211,14 @@ class ClinicalRepository:
                 model_id=request.model_id,
                 model_version=request.model_version,
                 input_hash=request.input_hash,
-                requested_by=requested_by,
+                requested_by=event.actor_user_id,
                 status=AIJobStatus.QUEUED.value,
                 output_refs=request.output_refs,
                 created_at=now,
             )
             study.last_updated_at = now
             session.add(model)
-            session.commit()
-            session.refresh(model)
+            session.add(self._audit_model(event))
             return self._to_ai_job_record(model)
 
     def store_derived_result(
@@ -227,7 +227,7 @@ class ClinicalRepository:
         stored_ref: str,
     ) -> DerivedResultRecord:
         with self._session_factory() as session:
-            study = self._ensure_study(session, object_.study_instance_uid)
+            study = self._require_study(session, object_.study_instance_uid)
             now = utc_now()
             model = DerivedResultModel(
                 id=f"derived-{uuid4()}",
@@ -257,7 +257,7 @@ class ClinicalRepository:
     def add_audit_event(self, event: AuditEvent) -> None:
         with self._session_factory.begin() as session:
             if event.study_instance_uid:
-                self._ensure_study(session, event.study_instance_uid)
+                self._require_study(session, event.study_instance_uid)
             session.add(self._audit_model(event))
 
     def list_audit_events(self, study_uid: str) -> list[AuditEvent]:
@@ -385,28 +385,11 @@ class ClinicalRepository:
             )
             session.commit()
 
-    def _ensure_study(self, session, study_uid: str) -> StudyModel:
+    @staticmethod
+    def _require_study(session, study_uid: str) -> StudyModel:
         study = session.get(StudyModel, study_uid)
-        if study:
-            return study
-
-        now = utc_now()
-        study = StudyModel(
-            study_instance_uid=study_uid,
-            accession_number=f"ACC-{study_uid[-6:]}",
-            patient_ref="Patient/unknown",
-            modality="OT",
-            description="Externally referenced study",
-            status=ReportStatus.NEW.value,
-            archive_ref="orthanc://default",
-            prior_study_uids=[],
-            workflow_status=ReportStatus.NEW.value,
-            review_status=ReportStatus.NEW.value,
-            last_updated_at=now,
-            created_at=now,
-        )
-        session.add(study)
-        session.flush()
+        if study is None:
+            raise StudyNotFound()
         return study
 
     @staticmethod

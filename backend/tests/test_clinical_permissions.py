@@ -112,3 +112,52 @@ def test_unreadable_signed_session_expiry_is_anonymous():
     browser.cookies.set(manager.cookie_name, manager.dumps(claims))
     assert browser.get("/api/auth/session").json() == {"authenticated": False, "session": None}
     assert browser.get("/api/worklist").status_code == 401
+
+
+def test_unknown_study_and_browser_actor_fields_cannot_create_clinical_records():
+    browser = signed_in()
+    missing = "2.25.9023156"
+    job = {"studyInstanceUID": STUDY, "kind": "triage", "modelId": "synthetic",
+           "modelVersion": "1", "inputHash": "synthetic", "workflowMode": "shadow"}
+    for path, body, field in [
+        (LAUNCH, {"studyInstanceUID": STUDY}, "userId"),
+        ("/api/reports/draft", DRAFT, "reviewerUserId"),
+        ("/api/reports/draft", DRAFT, "authorUserId"),
+        ("/api/ai/jobs", job, "requestedBy"),
+    ]:
+        assert browser.post(path, json={**body, field: "another-user"}).status_code == 422
+        assert browser.post(path, json={**body, "studyInstanceUID": missing}).status_code == 404
+    assert server.clinical_repository.get_worklist_row(missing) is None
+
+
+def test_audit_insert_failure_rolls_back_launch_report_and_job():
+    from sqlalchemy import event, func, select
+    from backend.clinical.models import AIJobModel, AuditEventModel, ImagingLaunchSessionModel, ReportModel
+
+    repository = server.clinical_repository
+    browser = signed_in()
+
+    def counts():
+        with repository._session_factory() as session:
+            return tuple(session.scalar(select(func.count()).select_from(model))
+                         for model in (AIJobModel, ImagingLaunchSessionModel, ReportModel, AuditEventModel))
+
+    def fail_insert(*_args):
+        raise RuntimeError("synthetic audit failure")
+
+    before = counts()
+    study = repository.get_worklist_row(STUDY)
+    event.listen(AuditEventModel, "before_insert", fail_insert)
+    try:
+        for path, body in [
+            (LAUNCH, {"studyInstanceUID": STUDY}),
+            ("/api/reports/draft", DRAFT),
+            ("/api/ai/jobs", {"studyInstanceUID": STUDY, "kind": "triage", "modelId": "synthetic",
+                              "modelVersion": "1", "inputHash": "synthetic", "workflowMode": "shadow"}),
+        ]:
+            with pytest.raises(RuntimeError, match="synthetic audit failure"):
+                browser.post(path, json=body)
+    finally:
+        event.remove(AuditEventModel, "before_insert", fail_insert)
+    assert counts() == before
+    assert repository.get_worklist_row(STUDY) == study

@@ -171,6 +171,8 @@ class LocalLoginResponse(ClinicalModel):
 
 
 class ImagingLaunchRequest(ClinicalModel):
+    model_config = ConfigDict(extra="forbid")
+
     study_instance_uid: str = Field(alias="studyInstanceUID")
     series_instance_uids: list[str] = Field(default_factory=list, alias="seriesInstanceUIDs")
     mode: ImagingLaunchMode = ImagingLaunchMode.DIAGNOSTIC
@@ -321,11 +323,12 @@ class LocalImagingStudyAnalysisResponse(ClinicalModel):
 
 
 class ReportDraftRequest(ClinicalModel):
+    model_config = ConfigDict(extra="forbid")
+
     report_id: str | None = None
     study_instance_uid: str = Field(alias="studyInstanceUID")
     diagnostic_report_id: str | None = None
     status: ReportStatus = ReportStatus.DRAFT
-    reviewer_user_id: str | None = None
     findings_summary: str
     impression: str
     derived_object_refs: list[str] = Field(default_factory=list)
@@ -349,6 +352,8 @@ class ReportRecord(ClinicalModel):
 
 
 class AIJobCreateRequest(ClinicalModel):
+    model_config = ConfigDict(extra="forbid")
+
     kind: AIJobKind
     workflow_mode: WorkflowMode
     study_instance_uid: str = Field(alias="studyInstanceUID")

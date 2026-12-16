@@ -298,7 +298,6 @@ export type ReportDraftRequest = {
   studyInstanceUID: string;
   diagnosticReportId?: string;
   status?: ReportStatus;
-  reviewerUserId?: string;
   findingsSummary: string;
   impression: string;
   derivedObjectRefs?: string[];

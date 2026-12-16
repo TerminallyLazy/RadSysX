@@ -21,6 +21,7 @@
 - `src/client.ts` may also expose explicitly optional research/demo endpoints, such as the BioMedParse integration demo capability/run calls, when the backend keeps them session-protected and opt-in.
 - `src/env.ts` owns app mode, backend base URL, viewer base URL, and experimental imaging flags shared by browser surfaces; public `NEXT_PUBLIC_*` reads must use direct guarded env keys so Next.js can inline them consistently across server and client hydration.
 - Only an absent mode defaults to research. Normalize valid casing and whitespace, reject other explicit values and prefer server mode for server-side route gates. Run `npm test --workspace @radsysx/clinical-web` on Node.js 24+.
+- Keep launch, report and AI job request fields synchronized with the strict FastAPI schemas. Reviewer and actor identity are response data. Never send these from browser clients.
 - Keep exports stable for both `frontend` and `viewer` workspaces.
 
 ## Work Guidance

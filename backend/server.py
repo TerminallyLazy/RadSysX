@@ -4,7 +4,7 @@
 from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from contextlib import asynccontextmanager
 import asyncio
@@ -123,7 +123,7 @@ try:
         normalize_dicom_stow_content_type,
     )
     from backend.clinical.local_imaging import LocalImagingUploadPart
-    from backend.clinical.repositories import ClinicalRepository
+    from backend.clinical.repositories import ClinicalRepository, StudyNotFound
     from backend.clinical.services import ClinicalPlatformService
     from backend.biomedparse_demo import (
         BiomedParseDemoCapabilities,
@@ -161,7 +161,7 @@ except ModuleNotFoundError:
         normalize_dicom_stow_content_type,
     )
     from clinical.local_imaging import LocalImagingUploadPart
-    from clinical.repositories import ClinicalRepository
+    from clinical.repositories import ClinicalRepository, StudyNotFound
     from clinical.services import ClinicalPlatformService
     from biomedparse_demo import (
         BiomedParseDemoCapabilities,
@@ -189,6 +189,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="RadSysX API", lifespan=lifespan)
 research_router = APIRouter()
+
+
+@app.exception_handler(StudyNotFound)
+async def study_not_found(_request: Request, _error: StudyNotFound):
+    return JSONResponse({"detail": "Study was not found on the worklist."}, status_code=404)
 
 
 class _FallbackFHIRServer:
@@ -528,7 +533,8 @@ async def resolve_imaging_launch(launch: str, http_request: Request):
 async def get_worklist(http_request: Request, trace_id: str | None = None):
     """Return the current radiology worklist."""
     actor = _require_session(http_request)
-    return clinical_service.get_worklist(
+    return await run_in_threadpool(
+        clinical_service.get_worklist,
         actor=actor,
         source_ip=_client_ip(http_request),
         trace_id=trace_id,
@@ -576,7 +582,8 @@ async def import_local_imaging(
                 relative_path or upload.filename or f"upload-{index + 1}", upload.file,
             ))
 
-        return await run_in_threadpool(clinical_service.import_local_imaging, upload_parts, actor, _client_ip(http_request))
+        return await run_in_threadpool(
+        clinical_service.import_local_imaging, upload_parts, actor, _client_ip(http_request))
     finally:
         for upload in files:
             await upload.close()
@@ -711,7 +718,8 @@ async def get_study_workspace(
 ):
     """Return the workspace aggregate for a study."""
     actor = _require_session(http_request)
-    return clinical_service.get_study_workspace(
+    return await run_in_threadpool(
+        clinical_service.get_study_workspace,
         study_uid=study_uid,
         actor=actor,
         source_ip=_client_ip(http_request),
@@ -723,7 +731,8 @@ async def get_study_workspace(
 async def save_report(request: ReportDraftRequest, http_request: Request):
     """Create or update a report draft with provenance references."""
     actor = _require_session(http_request, "report.write")
-    return clinical_service.save_report(
+    return await run_in_threadpool(
+        clinical_service.save_report,
         request,
         actor=actor,
         source_ip=_client_ip(http_request),
@@ -734,7 +743,8 @@ async def save_report(request: ReportDraftRequest, http_request: Request):
 async def submit_ai_job(request: AIJobCreateRequest, http_request: Request):
     """Queue an AI job under governance rules."""
     actor = _require_session(http_request, "ai.run")
-    return clinical_service.submit_ai_job(
+    return await run_in_threadpool(
+        clinical_service.submit_ai_job,
         request,
         actor=actor,
         source_ip=_client_ip(http_request),
@@ -850,7 +860,7 @@ async def store_derived_results_stow(
 async def get_study_audit(study_uid: str, http_request: Request):
     """Return audit events tied to a study instance UID."""
     _require_session(http_request, "audit.read")
-    return clinical_service.list_audit_events(study_uid)
+    return await run_in_threadpool(clinical_service.list_audit_events, study_uid)
 
 
 # FHIR tool endpoint

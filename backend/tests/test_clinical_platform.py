@@ -1224,7 +1224,7 @@ def test_ai_sidebar_sessions_are_owned_and_http_stub_is_retired() -> None:
 
 def test_workspace_round_trip_persists_report_ai_job_and_internal_derived_result() -> None:
     login()
-    study_uid = "9.9.9.9.20260308.1"
+    study_uid = "1.2.840.113619.2.55.3.604688123.1234.1700000002.201"
 
     report_response = client.post(
         "/api/reports/draft",
