@@ -12,7 +12,7 @@
 
 - Clinical tests should exercise backend-authoritative contracts rather than browser-local state.
 - Tests must not depend on committed local databases, live PHI, or machine-local dependency paths.
-- Use fixtures and synthetic/de-identified data.
+- Use fixtures and synthetic/de-identified data. `conftest.py` must select a unique temporary database and imaging root and isolate operator settings before collection. Several modules import the application at module scope, so a per-test fixture is too late. Never unlink a shared test database.
 
 ## Work Guidance
 

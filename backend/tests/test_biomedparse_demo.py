@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 from pathlib import Path
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-os.environ.setdefault("RADSYSX_SESSION_COOKIE_SECURE", "false")
 
 try:
     from backend.biomedparse_demo import (

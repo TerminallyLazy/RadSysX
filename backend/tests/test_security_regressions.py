@@ -11,7 +11,6 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-os.environ.setdefault("RADSYSX_SESSION_COOKIE_SECURE", "false")
 from backend import server
 from backend.biomedparse_demo import biomedparse_demo_artifact_path
 

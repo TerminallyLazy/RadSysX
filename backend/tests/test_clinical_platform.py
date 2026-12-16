@@ -2,9 +2,7 @@ import asyncio
 import base64
 import gzip
 import json
-import os
 import struct
-import tempfile
 import zipfile
 from io import BytesIO
 from pathlib import Path
@@ -12,13 +10,6 @@ from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
-
-TEST_DB_PATH = Path(tempfile.gettempdir()) / "radsysx-clinical-platform-test.db"
-if TEST_DB_PATH.exists():
-    TEST_DB_PATH.unlink()
-
-os.environ["RADSYSX_CLINICAL_DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH.as_posix()}"
-os.environ.setdefault("RADSYSX_SESSION_COOKIE_SECURE", "false")
 
 try:
     import backend.server as server_module  # type: ignore
@@ -33,6 +24,12 @@ except Exception:
 
 
 client = TestClient(app)
+
+
+def test_server_uses_disposable_database_before_collection() -> None:
+    database = Path(server_module.clinical_repository._engine.url.database)
+    assert database.parent.name.startswith("radsysx-tests-")
+    assert database.parent == Path(server_module.settings.local_imaging_storage_dir).parent
 
 
 def login(username: str = "demo-radiologist") -> None:
