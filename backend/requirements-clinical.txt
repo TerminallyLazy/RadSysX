@@ -2,6 +2,8 @@
 # Keeps the clinical validation path separate from research/agent/audio extras.
 fastapi==0.168.1
 httpx==0.28.1
+# Starlette TestClient uses httpx2. The archive and evidence transports still use httpx.
+httpx2==2.18.1
 itsdangerous==2.2.0
 pydantic==2.14.4
 pydicom==3.0.2
