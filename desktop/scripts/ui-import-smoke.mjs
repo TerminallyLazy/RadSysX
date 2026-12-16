@@ -1186,6 +1186,7 @@ async function exerciseRealOpenAiViewer() {
     throw new Error(`${reason}: ${status()}`);
   };
   if (panel.querySelector('.radsysx-ai-mention-menu').dataset.open === 'true') button('toggle-mention').click();
+  if (button('voice-options').getAttribute('aria-expanded') !== 'true') button('voice-options').click();
   const provider = panel.querySelector('[data-role="provider"]');
   if (!provider.options.length) {
     if (button('connect').textContent !== 'Retry setup') throw new Error('Provider setup unavailable');
@@ -1283,10 +1284,13 @@ async function exerciseLiveViewer(providerId, keepOpen = false) {
     const setup = rect('[data-role="setup"]'), controls = rect('[data-role="session-controls"]');
     const status = rect('[data-role="status"]');
     const conversation = rect('[data-role="conversation"]'), composer = rect('.radsysx-ai-composer'), shell = rect('.radsysx-live-shell');
-    const lastControlBottom = Math.max(setup.bottom, controls.bottom, status.bottom);
-    if (lastControlBottom > conversation.top + 2 || conversation.bottom > composer.top + 2 ||
-        composer.bottom > Math.min(innerHeight, shell.bottom) + 2 || composer.top < shell.top || composer.width < 150) {
-      throw new Error('Live sidebar controls overlap or overflow');
+    const visible = [setup, controls, conversation, status, composer].filter(box => box.height > 0);
+    if (visible.some((box, index) => box.top < (visible[index - 1]?.bottom ?? shell.top) - 2 ||
+        box.left < shell.left - 2 || box.right > shell.right + 2) ||
+        composer.bottom > Math.min(innerHeight, shell.bottom) + 2 || composer.width < 150 || !conversation.height) {
+      const bounds = Object.fromEntries(Object.entries({ shell, setup, controls, conversation, status, composer })
+        .map(([name, box]) => [name, [box.top, box.bottom, box.width].map(Math.round)]));
+      throw new Error(`Live sidebar controls overlap or overflow (top, bottom, width in px): ${JSON.stringify(bounds)}`);
     }
     return { shellWidth: Math.round(shell.width), shellHeight: Math.round(shell.height), conversationHeight: Math.round(conversation.height), composerHeight: Math.round(composer.height) };
   };
@@ -1320,7 +1324,8 @@ async function exerciseLiveViewer(providerId, keepOpen = false) {
     throw new Error('Synthetic provider profile did not match the selected audio/action contract');
   }
   panel.querySelector('[data-action="view-chat"]').click();
-  panel.querySelector('[data-role="voice-options"]').open = true;
+  if (button('voice-options').getAttribute('aria-expanded') !== 'true') button('voice-options').click();
+  await waitFor(() => button('connect').getBoundingClientRect().height > 0, 'Voice did not reveal the connection controls');
   const providerSelect = panel.querySelector('[data-role="provider"]');
   if (providerSelect && !providerSelect.options.length) {
     if (button('connect').textContent !== 'Retry setup') throw new Error('Initial setup failure did not expose an actionable retry');
@@ -1337,6 +1342,10 @@ async function exerciseLiveViewer(providerId, keepOpen = false) {
   select.value = 'synthetic'; select.dispatchEvent(new Event('change', { bubbles: true }));
   button('connect').click();
   await waitFor(() => panel.state.backendStatus === 'ready', 'Synthetic provider did not connect through sidebar');
+  button('voice-options').click();
+  if (document.activeElement !== button('voice') || button('connect').getBoundingClientRect().height) {
+    throw new Error('Voice did not focus the active media controls or left setup visible');
+  }
   const connectedLayout = layout();
   const sessionId = panel.state.backendSessionId;
   const allocation = await (await fetch(`/api/ai/sidebar/sessions/${sessionId}`, { credentials: 'include' })).json();
@@ -2691,50 +2700,106 @@ async function exerciseTextWithoutVoice() {
   await wait(()=>!panel().state.backendSessionId);
   if(!panel().querySelector('[data-role="history"]').hidden)panel().querySelector('[data-action="history"]').click();
   panel().querySelector('[data-action="view-chat"]').click();
-  panel().querySelector('[data-role="voice-options"]').open=true;
   return {chat:true,research:true,jevEligible:true,voiceConnections:0,modelRecorded:completed.tools.every(t=>Boolean(t.research?.modelId))};
 }
 
 async function exerciseVisionWithoutVoice() {
-  const panel=document.querySelector('radsysx-ai-chat-panel');
-  const button=action=>panel.querySelector(`[data-action="${action}"]`);
-  const assert=(value,message)=>{if(!value)throw Error(message);};
-  const api=async(path,body)=>{const r=await fetch('/api/ai/'+path,{credentials:'include',cache:'no-store',method:body?'PUT':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});if(!r.ok)throw Error('Synthetic vision API '+r.status);return r.json();};
-  const wait=async(fn)=>{const end=Date.now()+12000;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,50));}throw Error('Synthetic vision condition timed out: '+panel.innerText);};
-  if(panel.querySelector('[data-role="attachments"]').dataset.open==='true')button('toggle-mention').click();
+  const panel = document.querySelector('radsysx-ai-chat-panel');
+  const button = action => panel.querySelector(`[data-action="${action}"]`);
+  const node = role => panel.querySelector(`[data-role="${role}"]`);
+  const assert = (value, message) => { if (!value) throw Error(message); };
+  const api = async (path, body) => {
+    const response = await fetch('/api/ai/' + path, { credentials: 'include', cache: 'no-store',
+      method: body ? 'PUT' : 'GET', headers: { 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined });
+    assert(response.ok, `Synthetic vision request failed (HTTP ${response.status})`);
+    return response.json();
+  };
+  const wait = async (predicate, label) => {
+    const deadline = Date.now() + 12000;
+    while (Date.now() < deadline) {
+      if (await predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw Error(`Synthetic vision timed out waiting for ${label}`);
+  };
+  if (node('attachments').dataset.open === 'true') button('toggle-mention').click();
   await api('sidebar/codex/account');
-  console.log('study-phase: model');
-  await api('sidebar/research-settings',{providerId:'codex',modelId:'synthetic-vision'});
-  console.log('study-phase: settings');
-  button('credentials').click();await wait(()=>!button('reload-credentials').disabled);button('reload-credentials').click();
-  await wait(()=>!button('attach-view').hidden);button('close-credentials').click();
-  const confirmation=panel.querySelector('#radsysx-live-attestation');confirmation.value='synthetic';confirmation.dispatchEvent(new Event('change',{bubbles:true}));
-  const fill=text=>{const input=panel.querySelector('textarea');input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}));};
-  for(const action of ['chat','research']) {
-    button('attach-view').click();await wait(()=>!panel.querySelector('[data-role="view-attachment"]').hidden);
-    const preview=panel.querySelector('[data-role="view-attachment"] img');await wait(()=>preview.naturalWidth>0);
-    const imageData=preview.src.split(',')[1];
-    assert(preview.src.startsWith('data:image/jpeg;base64,'),'Missing local JPEG preview');
-    assert((await api('_fixture/vision')).turns===(action==='chat'?0:1),'Preview sent to provider');
-    const sid=panel.state.backendSessionId;
-    fill('Describe this synthetic active viewport'+(action==='research'?' and find public evidence.':'.'));
-    if(action==='research')button('research').click();else panel.querySelector('form[data-role="composer"]').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
-    await wait(async()=>{const history=await api('sidebar/sessions/'+sid);return history.tools.some(t=>t.name===(action==='chat'?'text_chat':'research_run')&&t.status==='completed');});
-    const history=await api('sidebar/sessions/'+sid);
-    assert(history.tools.every(t=>t.result.imageReceipt?.status==='submitted'),'Missing persisted image receipt');
-    assert(!JSON.stringify(history).includes('data:image')&&!JSON.stringify(history).includes(imageData),'Image bytes persisted');
-    await wait(()=>panel.querySelector('[data-role="view-attachment"]').hidden);
-    assert((await api('_fixture/media')).activeProviders===0,'Vision opened voice');
+  await api('sidebar/research-settings', { providerId: 'codex', modelId: 'synthetic-vision' });
+  button('credentials').click();
+  await wait(() => !button('reload-credentials').disabled, 'settings');
+  button('reload-credentials').click();
+  await wait(() => !node('study-share').hidden || !button('attach-view').hidden, 'image controls');
+  button('close-credentials').click();
+  const confirmation = panel.querySelector('#radsysx-live-attestation');
+  confirmation.value = 'synthetic';
+  confirmation.dispatchEvent(new Event('change', { bubbles: true }));
+
+  const scoped = !node('study-share').hidden;
+  const select = async value => {
+    const scope = node('share-kind');
+    scope.value = value;
+    scope.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(() => !scope.disabled && scope.value === value, 'image scope');
+  };
+  const attach = async () => {
+    button('attach-view').click();
+    await wait(() => !node('view-attachment').hidden, 'local preview');
+  };
+  if (scoped) {
+    assert(node('share-kind').value === 'off', 'Images enabled by default');
+    await select('current_image');
+    await select('off');
+    assert((await api('_fixture/vision')).images === 0, 'Scope selection sent images');
+    await select('current_image');
   }
-  assert((await api('_fixture/vision')).images===2,'Expected exactly two submitted images');
-  button('view-chat').click();assert(panel.innerText.includes('One viewport image submitted'),'Chat omitted receipt');
-  button('attach-view').click();await wait(()=>!panel.querySelector('[data-role="view-attachment"]').hidden);
-  button('remove-view').click();assert(panel.querySelector('[data-role="view-attachment"]').hidden,'Remove retained preview');
-  assert((await api('_fixture/vision')).images===2,'Remove sent image');
-  button('attach-view').click();await wait(()=>!panel.querySelector('[data-role="view-attachment"]').hidden);
-  panel.querySelector('[data-role="view-attachment"] details').open=true;
-  assert((await api('_fixture/vision')).images===2,'Inspection sent image');
-  return {chat:true,research:true,localPreview:true,imagesSubmitted:2,voiceConnections:0,historyContainsPixels:false,cloudCalls:false};
+
+  for (const [index, action] of ['chat', 'research'].entries()) {
+    button('view-' + action).click();
+    if (!scoped) await attach();
+    assert((await api('_fixture/vision')).turns === index, 'Preview sent to provider');
+    const input = panel.querySelector('textarea');
+    input.value = 'Describe this synthetic active viewport' + (action === 'research' ? ' and find public evidence.' : '.');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    // The scoped composer captures a fresh image on Send, then releases it on acknowledgement.
+    let preview = node('image-preview').querySelector('img');
+    const observer = new MutationObserver(() => { preview ||= node('image-preview').querySelector('img'); });
+    observer.observe(node('image-preview'), { childList: true });
+    try {
+      if (action === 'research') button('research').click();
+      else node('composer').requestSubmit();
+      await wait(() => panel.state.backendSessionId, 'text session');
+      const history = () => api('sidebar/sessions/' + panel.state.backendSessionId);
+      const name = action === 'chat' ? 'text_chat' : 'research_run';
+      await wait(async () => (await history()).tools.some(t => t.name === name && t.status === 'completed'), action);
+      const saved = await history();
+      assert(saved.tools.every(t => t.result.imageReceipt?.status === 'submitted'), 'Missing persisted image receipt');
+      assert(preview?.src.startsWith('data:image/jpeg;base64,'), 'Missing local JPEG preview');
+      await preview.decode();
+      assert(preview.naturalWidth > 0 && !JSON.stringify(saved).includes(preview.src.split(',')[1]) &&
+        !JSON.stringify(saved).includes('data:image'), 'Invalid preview or persisted image');
+      await wait(() => node('view-attachment').hidden && !node('image-preview').childElementCount, 'preview release');
+      assert((await api('_fixture/media')).activeProviders === 0, 'Vision opened voice');
+    } finally {
+      observer.disconnect();
+    }
+  }
+  assert((await api('_fixture/vision')).images === 2, 'Expected exactly two submitted images');
+  button('view-chat').click();
+  assert(panel.innerText.includes('One viewport image submitted'), 'Chat omitted receipt');
+  if (scoped) {
+    assert(node('share-kind').value === 'current_image', 'Image scope was silently reset');
+    await select('off');
+  } else {
+    await attach();
+    button('remove-view').click();
+    assert(node('view-attachment').hidden, 'Remove retained preview');
+    await attach();
+    node('view-attachment').querySelector('details').open = true;
+  }
+  assert((await api('_fixture/vision')).images === 2, 'Removal or inspection sent an image');
+  return { chat: true, research: true, scoped, localPreview: true, imagesSubmitted: 2,
+    voiceConnections: 0, historyContainsPixels: false, cloudCalls: false };
 }
 
 async function exerciseStudyExploration(real = false) {

@@ -32,7 +32,7 @@
 - A missing local DICOMweb archive should degrade honestly. Full Orthanc-backed image retrieval remains the compose-stack path until a local archive bundle is added.
 - Desktop sets `RADSYSX_LOCAL_IMAGING_ENABLED=true` and stores local imports in an ignored repo-local backend data directory unless overridden.
 - When `RADSYSX_DESKTOP_DICOMWEB_TARGET` is unset, the desktop bridge routes `/dicom-web` to the backend's local DICOMweb endpoints for imported DICOM studies.
-- The Electron-supervised backend runs uvicorn without access logs so local DICOMweb query strings and workspace URLs are not casually printed during desktop use or smoke tests.
+- Electron runs Uvicorn with access logs disabled and warning-level service logs. WebSocket acceptance logs can expose session paths even when HTTP access logs are disabled.
 - `preload.cjs` exposes only narrow desktop helpers, including native local imaging file/folder selection and the preferred direct desktop import bridge; browser drag-and-drop remains a portable frontend fallback and must still import through backend contracts. Do not expose raw filesystem or shell primitives to the renderer.
 - All privileged IPC validates the originating RadSysX main `webContents`, exact public origin, and main frame. Capture and microphone access additionally require an OHIF viewer route; SMART FHIR routes are excluded from this initial synthetic/deidentified integration.
 - `startViewerCapture`, `captureViewerFrame`, and `stopViewerCapture` expose an explicit capture lease. Requests bind the backend session ID, context version, target ID, and selected `viewportId`; rect coordinates must match the visible `data-viewportid` element containing an imaging canvas. Main captures only that element from its own `webContents`, with no operating-system screen/window enumeration.
@@ -86,7 +86,7 @@
 ## Verification
 
 - Doctor resolves the RadSysX viewer build tools from the viewer workspace. The separate OHIF source checkout and its React runtime are validated by the viewer build.
-- Set `RADSYSX_DESKTOP_SMOKE_HIDDEN=1` for UI import smokes on a graphical host without foregrounding the test window. The hidden mode requires the test shutdown flag.
+- Set `RADSYSX_DESKTOP_SMOKE_HIDDEN=1` for UI import smokes on a graphical host without foregrounding the test window. The hidden mode requires the test shutdown flag. Use offscreen rendering and disable background throttling for these guarded test windows so real animation frames continue without a visible Wayland surface.
 
 - `npm run test:live --workspace @radsysx/desktop`
 - `npm run smoke:ai-live --workspace @radsysx/desktop`
@@ -122,7 +122,7 @@
 
 - Software-canvas rendering probes must sample the entire DICOM image, not only a corner that can contain letterboxing or a valid black pixel. Preserve the nonblank-image assertion.
 
-- The actual-sidebar smoke checks the compact `[data-role="session-controls"]` toolbar, hidden before connection, instead of the retired large microphone card. Layout checks compare the visible setup/session/status blocks against conversation/composer bounds; synthetic media, attestation and capture assertions remain unchanged.
+- The actual-sidebar smoke checks the compact `[data-role="session-controls"]` toolbar, hidden before connection, instead of the retired large microphone card. Use the header Voice button to reveal setup or focus the active microphone. Check the vertical order and horizontal bounds of visible setup, session, conversation, status and composer blocks. Keep synthetic media, attestation and capture assertions intact.
 
 - `node desktop/scripts/evidence-review-smoke.mjs` runs the production viewer/router/service through the guarded synthetic Electron harness (`--local-start --ai-live --openai --evidence-review`). Its wrapper allowlists host environment settings and substitutes synthetic credentials; backend evidence/key directories and database are disposable. Verify preview without inference, exact exclusion/confirmation, keyboard/focus, saved receipts, independent voice lifecycle, cancellation/unknown usage, history/deletion and full NVIDIA dropdown. This is synthetic app acceptance; the separate Python utility provides one real TypeSafe receipt. TypeSafe/NVIDIA keys must also be stripped from every non-backend child environment.
 

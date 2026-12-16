@@ -116,24 +116,25 @@ export function registerPanel(controller: LiveController): void {
               <button type="button" data-action="view-research" aria-pressed="false">Research <span data-role="research-count"></span></button>
               <button type="button" data-action="view-review" aria-pressed="false">Jev review</button>
             </nav>
-            <details class="radsysx-live-setup radsysx-voice-options" data-role="voice-options">
-              <summary>Voice <span data-role="voice-state">Optional</span></summary>
-              <div class="radsysx-live-connect-row" data-role="setup">
-              <select data-role="provider" aria-label="AI provider"></select>
-              <button type="button" class="radsysx-live-primary" data-action="connect">Connect voice</button>
+            <section class="radsysx-live-setup radsysx-voice-options" data-role="voice-options" aria-label="Voice controls" hidden>
+              <div data-role="setup">
+                <div class="radsysx-live-connect-row">
+                  <select data-role="provider" aria-label="AI provider"></select>
+                  <button type="button" class="radsysx-live-primary" data-action="connect">Connect voice</button>
+                </div>
+                <p>Confirm the displayed data below before connecting. Microphone and image sharing are separate controls.</p>
               </div>
-              <p>Confirm the displayed data below before connecting. Microphone and image sharing are separate controls.</p>
-            <section class="radsysx-live-session" data-role="session-controls" hidden>
-              <div class="radsysx-live-controls" data-role="media-controls" data-listening="false">
-                <button type="button" data-action="voice" title="Enable microphone" aria-label="Enable microphone">${MIC}<span data-role="voice-label">Mic off</span></button>
-                <button type="button" data-action="share">Share image</button>
-                <button type="button" data-action="stop-speaking" title="Stop speaking" aria-label="Stop speaking">■</button>
-                <button type="button" data-action="end" title="End session">End</button>
-              </div>
-              <p class="radsysx-live-status" data-role="interaction"></p>
-              <p class="radsysx-live-status" data-role="capture-scope" title="Shares the selected image viewport, not the whole app screen or other windows."></p>
+              <section class="radsysx-live-session" data-role="session-controls" hidden>
+                <div class="radsysx-live-controls" data-role="media-controls" data-listening="false">
+                  <button type="button" data-action="voice" title="Enable microphone" aria-label="Enable microphone">${MIC}<span data-role="voice-label">Mic off</span></button>
+                  <button type="button" data-action="share">Share image</button>
+                  <button type="button" data-action="stop-speaking" title="Stop speaking" aria-label="Stop speaking">■</button>
+                  <button type="button" data-action="end" title="End session">End</button>
+                </div>
+                <p class="radsysx-live-status" data-role="interaction"></p>
+                <p class="radsysx-live-status" data-role="capture-scope" title="Shares the selected image viewport, not the whole app screen or other windows."></p>
+              </section>
             </section>
-            </details>
 
             <div class="radsysx-live-conversation" data-role="conversation">
             <section class="radsysx-live-history" data-role="history" hidden></section>
@@ -188,7 +189,13 @@ export function registerPanel(controller: LiveController): void {
           if (!button || button.disabled) return;
           const action = button.dataset.action;
           if (action?.startsWith('view-')) { this.showView(action.slice(5) as 'chat' | 'research' | 'review'); }
-          else if (action === 'voice-options') { this.voiceOptionsOpen = !this.voiceOptionsOpen; this.node<HTMLDetailsElement>('voice-options').open = true; this.render(); }
+          else if (action === 'voice-options') {
+            if (this.node('session-controls').hidden) {
+              this.voiceOptionsOpen = this.node('voice-options').hidden;
+              if (controller.sidebarView !== 'chat') this.showView('chat');
+              else this.render();
+            } else this.node('media-controls').querySelector<HTMLButtonElement>('button:enabled')?.focus();
+          }
           else if (action === 'connect') void (controller.providers.length ? controller.connect(this.attestation) : controller.initialize());
           else if (action === 'study-stop') void controller.exploration.stop();
           else if (action === 'study-takeover') void controller.exploration.takeover();
@@ -375,7 +382,6 @@ export function registerPanel(controller: LiveController): void {
       sendButton.textContent = controller.textBusy ? 'Working…' : controller.canShareStudy && controller.shareKind !== 'off' ? 'Send with images' : 'Send';
       this.dataset.connection = controller.status;
       const active = ['connecting', 'ready', 'reconnecting'].includes(controller.status);
-      this.node('voice-state').textContent = active ? controller.ready ? 'Connected' : 'Connecting' : 'Optional';
       this.node('setup').hidden = active;
       this.node('session-controls').hidden = !active;
       this.button('connect').disabled = controller.credentialsBusy || controller.status === 'loading';
@@ -383,7 +389,9 @@ export function registerPanel(controller: LiveController): void {
       this.node('status').textContent = controller.message === 'Viewing saved conversation. Audio and image frames are not recorded.' ? 'Saved conversation' : controller.message;
       this.node('status').hidden = !controller.message || controller.message === 'Confirm the displayed data to begin.' || Boolean(controller.exploration.snapshot && (controller.textBusy || /^(Images ready|\d+ images delivered|Request (completed|failed|cancelled|interrupted))/.test(controller.message)));
       this.node('voice-label').textContent = controller.audio.listening ? 'Mic on' : 'Mic off';
-      this.node('interaction').textContent = controller.ready && controller.interaction === 'IN_PROGRESS' ? 'Thinking and working…' : controller.ready ? 'Connected · interrupt anytime' : active ? 'Connecting…' : '';
+      this.node('interaction').textContent = active && !controller.ready ? 'Connecting…' :
+        controller.ready && controller.interaction === 'IN_PROGRESS' ? 'Thinking and working…' : '';
+      this.node('interaction').hidden = !this.node('interaction').textContent;
       this.node('media-controls').setAttribute('data-listening', String(controller.audio.listening));
       this.button('voice').disabled = !controller.ready;
       this.button('voice').setAttribute('aria-pressed', String(controller.audio.listening));
@@ -465,7 +473,8 @@ export function registerPanel(controller: LiveController): void {
       this.node('composer').hidden = view === 'review';
       studyHost.hidden = view === 'review';
       this.node('voice-options').hidden = !active && (!this.voiceOptionsOpen || view !== 'chat');
-      this.button('voice-options').setAttribute('aria-expanded', String(!this.node('voice-options').hidden));
+      if (active) this.button('voice-options').removeAttribute('aria-expanded');
+      else this.button('voice-options').setAttribute('aria-expanded', String(!this.node('voice-options').hidden));
       this.button('research').hidden = view !== 'research';
       this.querySelector<HTMLButtonElement>('[aria-label="Send message"]')!.hidden = view === 'research';
       this.querySelector<HTMLElement>('.radsysx-live-hint')!.textContent = view === 'research' ? 'Enter to research' : 'Enter to send';

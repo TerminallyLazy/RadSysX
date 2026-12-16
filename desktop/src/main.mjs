@@ -681,6 +681,7 @@ async function startRuntime() {
       "--port",
       String(backendPort),
       "--no-access-log",
+      "--log-level", "warning",
     ],
     {
       cwd: workspaceRoot,
@@ -1059,7 +1060,7 @@ function createMainWindow() {
       nodeIntegration: false,
       preload: preloadPath,
       sandbox: false,
-      ...(hiddenSmoke ? { backgroundThrottling: false } : {}),
+      ...(hiddenSmoke ? { offscreen: true, backgroundThrottling: false } : {}),
     },
   });
 

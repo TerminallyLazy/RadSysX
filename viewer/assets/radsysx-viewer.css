@@ -1009,11 +1009,9 @@ body.radsysx-local-viewer [data-radsysx-local-upload-modal="true"] button:focus-
 .radsysx-sidebar-tabs button[aria-pressed="true"] { background: #263744; color: #d6e0e7; border-color: #405665; }
 .radsysx-sidebar-tabs span { color: #a7bdcc; font-size: 0.65rem; }
 .radsysx-voice-options { border: 0; background: transparent; padding: 0.2rem 0; }
-.radsysx-voice-options > summary { display: flex; justify-content: space-between; cursor: pointer; color: #a0b4c3; font-size: 0.72rem; padding: 0.3rem 0; }
-.radsysx-voice-options > summary::before { content: '›'; margin-right: 0.4rem; }
-.radsysx-voice-options[open] > summary::before { content: '⌄'; }
-.radsysx-voice-options > summary span { margin-left: auto; color: #8298a9; }
-.radsysx-voice-options .radsysx-live-controls { margin: 0.5rem 0 0; flex-wrap: wrap; }
+.radsysx-voice-options .radsysx-live-controls { margin: 0; gap: 4px; flex-wrap: wrap; }
+.radsysx-voice-options .radsysx-live-controls button { min-height: 32px; padding: 5px 6px; }
+.radsysx-voice-options .radsysx-live-status { margin: 0; }
 .radsysx-section-heading { margin: 0.65rem 0.85rem 1rem; }
 .radsysx-section-heading h3 { margin: 0; font-size: 0.95rem; font-weight: 550; color: #d0dce5; }
 .radsysx-section-heading p { font-size: 0.72rem; color: #8ea4b5; margin: 0.25rem 0 0; }
