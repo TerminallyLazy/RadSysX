@@ -356,7 +356,7 @@ export function createClinicalApi(options?: ClinicalApiOptions) {
         form.set("traceId", payload.traceId);
       }
       for (const file of files) {
-        form.append("files", file, file.name);
+        form.append("files", file, "derived.dcm");
       }
       return requestMultipart("/api/derived-results/stow", form, options);
     },

@@ -221,31 +221,25 @@ class ClinicalRepository:
             session.add(self._audit_model(event))
             return self._to_ai_job_record(model)
 
-    def store_derived_result(
-        self,
-        object_: DerivedDicomObject,
-        stored_ref: str,
-    ) -> DerivedResultRecord:
-        with self._session_factory() as session:
-            study = self._require_study(session, object_.study_instance_uid)
+    def store_derived_results(self, objects: list[DerivedDicomObject], events: list[AuditEvent]) -> None:
+        with self._session_factory.begin() as session:
             now = utc_now()
-            model = DerivedResultModel(
-                id=f"derived-{uuid4()}",
-                study_instance_uid=study.study_instance_uid,
-                series_instance_uid=object_.series_instance_uid,
-                sop_instance_uid=object_.sop_instance_uid,
-                object_type=object_.object_type,
-                storage_class=object_.storage_class,
-                content_type=object_.content_type,
-                payload_ref=stored_ref,
-                metadata_json=object_.metadata,
-                created_at=now,
-            )
-            study.last_updated_at = now
-            session.add(model)
-            session.commit()
-            session.refresh(model)
-            return self._to_derived_result_record(model)
+            for obj, event in zip(objects, events, strict=True):
+                study = self._require_study(session, obj.study_instance_uid)
+                study.last_updated_at = now
+                session.add(DerivedResultModel(
+                    id=f"derived-{uuid4()}",
+                    study_instance_uid=study.study_instance_uid,
+                    series_instance_uid=obj.series_instance_uid,
+                    sop_instance_uid=obj.sop_instance_uid,
+                    object_type=obj.object_type,
+                    storage_class=obj.storage_class,
+                    content_type=obj.content_type,
+                    payload_ref=obj.payload_ref,
+                    metadata_json=obj.metadata,
+                    created_at=now,
+                ))
+                session.add(self._audit_model(event))
 
     @staticmethod
     def _audit_model(event: AuditEvent) -> AuditEventModel:

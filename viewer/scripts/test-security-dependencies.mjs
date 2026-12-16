@@ -51,12 +51,14 @@ const index = fs.readFileSync(path.join(viewerRoot, 'dist', 'index.html'), 'utf8
 assert.ok(index.includes('resolveViewerBasePath'), 'minification must not remove the deployment base bootstrap');
 assert.ok(!/window\.PUBLIC_URL\s*=\s*["']\/["']/.test(index), 'no later assignment may reset the viewer base');
 const elements = new Map();
+let send;
 const launch = {
-  context: { scopes: ['study.read', 'report.read', 'audit.read'] },
+  context: { studyInstanceUID: '1.2', scopes: ['study.read', 'report.read', 'audit.read'] },
   viewerRuntime: { featureFlags: { reportPanel: true, auditPanel: true, aiPanel: false, derivedPanel: false } },
 };
 vm.runInNewContext(fs.readFileSync(path.join(viewerRoot, 'dist', 'radsysx-ohif-extension.js'), 'utf8'), {
   window: { React: {}, __RADSYSX_LAUNCH__: launch },
+  FormData, fetch: (...args) => send(...args),
   HTMLElement: class { querySelector() { return null; } },
   customElements: { get: name => elements.get(name), define: (name, value) => elements.set(name, value) },
   document: { body: {}, querySelectorAll: () => [] },
@@ -72,4 +74,39 @@ launch.context.scopes.push('report.write');
 panel.render();
 assert.match(panel.innerHTML, /save-draft/);
 assert.doesNotMatch(panel.innerHTML, /readonly>/);
+const file = new File(['synthetic'], 'private-name.dcm');
+panel.querySelector = selector => selector === '#file' ? { files: [file] } : null;
+let refreshes = 0;
+panel.refreshWorkspace = async () => { refreshes++; };
+const upload = () => panel.uploadDerived('sr', 'SR', 'file');
+launch.viewerRuntime.featureFlags.derivedPanel = true;
+await upload();
+assert.equal(panel.state.error, undefined);
+launch.context.scopes.push('derived.write');
+for (const response of [
+  new Response('private-error', { status: 502 }),
+  new Response('private-error', { status: 422 }),
+  new Response('private-error', { status: 503 }),
+  Response.json({ result: { stored: [] } }),
+  new Response('private-error'),
+]) {
+  send = async () => response;
+  await upload();
+  assert.ok(panel.state.error);
+  assert.doesNotMatch(panel.state.error, /private/);
+  assert.equal(panel.state.message, null);
+  assert.equal(refreshes, 0);
+}
+for (const warnings of [[], ['private-warning']]) {
+  send = async (url, options) => {
+    assert.equal(url, '/api/derived-results/stow');
+    assert.equal(options.body.get('files').name, 'derived.dcm');
+    return Response.json({ result: { stored: ['synthetic'], warnings } });
+  };
+  await upload();
+  assert.equal(panel.state.error, null);
+  assert.match(panel.state.message, warnings.length ? /warning/ : /confirmed/);
+  assert.doesNotMatch(panel.state.message, /private/);
+}
+assert.equal(refreshes, 2);
 console.log('Security dependency compatibility and build provenance checks passed.');

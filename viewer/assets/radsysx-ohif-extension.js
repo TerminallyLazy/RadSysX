@@ -173,7 +173,7 @@
 
     async uploadDerived(objectType, storageClass, inputId) {
       const resolved = this.resolvedLaunch();
-      if (!resolved) {
+      if (!resolved?.context.scopes?.includes("derived.write") || !this.featureFlags().derivedPanel) {
         return;
       }
 
@@ -192,7 +192,7 @@
       form.set("objectType", objectType);
       form.set("storageClass", storageClass);
       form.set("metadata", JSON.stringify({ source: "radsysx-ohif-panel" }));
-      form.append("files", file, file.name);
+      form.append("files", file, "derived.dcm");
 
       try {
         const response = await fetch("/api/derived-results/stow", {
@@ -201,13 +201,24 @@
           credentials: "include",
         });
         if (!response.ok) {
-          throw new Error(`STOW request failed (HTTP ${response.status}).`);
+          this.state.error = response.status === 503
+            ? "DICOMweb storage is unavailable."
+            : response.status === 422
+              ? "Check the DICOM study, instance and storage type."
+              : `Storage was not confirmed (HTTP ${response.status}). Verify the archive before retrying.`;
+          this.render();
+          return;
         }
-        this.state.message = `${storageClass} persisted through backend STOW.`;
+        const { result } = await response.json();
+        if (!Array.isArray(result?.stored) || result.stored.length !== 1 || !result.stored[0]) {
+          throw new Error();
+        }
+        this.state.message = result.warnings?.length
+          ? `${storageClass} stored with a warning. Verify the instance in the archive.`
+          : `${storageClass} storage confirmed by the archive.`;
         await this.refreshWorkspace();
-      } catch (error) {
-        this.state.error =
-          error instanceof Error ? error.message : "Unable to persist derived DICOM.";
+      } catch {
+        this.state.error = "Storage was not confirmed. Verify the archive before retrying.";
         this.render();
       }
     }

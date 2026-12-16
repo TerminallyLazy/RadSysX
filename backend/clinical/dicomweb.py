@@ -2,18 +2,19 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
 from typing import Any, BinaryIO, Protocol
 from uuid import uuid4
 
 import httpx
+import pydicom
+from fastapi import HTTPException
+from pydicom.uid import UID
 
 from .config import ClinicalPlatformSettings
 from .contracts import (
     DerivedDicomObject,
     DerivedResultStowRequest,
     SeriesMetadata,
-    StoreResult,
     StudyMetadata,
     StudyQuery,
     StudySearchPage,
@@ -26,8 +27,7 @@ def normalize_dicom_stow_content_type(value: str) -> str:
     normalized = str(value or "").strip().lower()
     if normalized in ALLOWED_STOW_CONTENT_TYPES:
         return normalized
-    supported = ", ".join(sorted(ALLOWED_STOW_CONTENT_TYPES))
-    raise ValueError(f"Unsupported DICOM STOW contentType '{value}'. Supported values: {supported}.")
+    raise ValueError("Unsupported DICOM STOW contentType. Expected application/dicom.")
 
 
 class DICOMwebAdapter(Protocol):
@@ -39,19 +39,9 @@ class DICOMwebAdapter(Protocol):
 
     async def get_wado_rs_uri(self, study_uid: str, series_uid: str | None = None) -> str: ...
 
-    async def store_derived_objects(self, objects: list[DerivedDicomObject]) -> StoreResult: ...
-
     async def store_uploaded_instances(
-        self,
-        request: DerivedResultStowRequest,
-        files: list["UploadedDicomPart"],
-    ) -> StoreResult: ...
-
-
-@dataclass(frozen=True)
-class UploadedDicomPart:
-    filename: str
-    stream: BinaryIO
+        self, request: DerivedResultStowRequest, files: list[BinaryIO],
+    ) -> tuple[list[DerivedDicomObject], list[str]]: ...
 
 
 class OrthancDICOMwebAdapter:
@@ -161,60 +151,86 @@ class OrthancDICOMwebAdapter:
             return f"{base}/studies/{study_uid}/series/{series_uid}"
         return f"{base}/studies/{study_uid}"
 
-    async def store_derived_objects(self, objects: list[DerivedDicomObject]) -> StoreResult:
-        stored = [
-            object_.payload_ref
-            or f"{object_.object_type}:{object_.study_instance_uid}:{index}"
-            for index, object_ in enumerate(objects, start=1)
-        ]
-        warnings: list[str] = []
-        if not self._settings.orthanc_base_url:
-            warnings.append("Orthanc DICOMweb endpoint is not configured; results were staged logically only.")
-        return StoreResult(stored=stored, warnings=warnings)
+    def _inspect_instances(
+        self, request: DerivedResultStowRequest, files: list[BinaryIO],
+    ) -> dict[str, DerivedDicomObject]:
+        storage = request.storage_class.upper()
+        if storage not in {"SR", "SEG"} or request.object_type.upper() != storage:
+            raise HTTPException(400, "Expected matching SR or SEG object and storage types.")
+        objects = {}
+        for index, stream in enumerate(files, start=1):
+            try:
+                ds = pydicom.dcmread(stream, stop_before_pixels=True, specific_tags=[
+                    "StudyInstanceUID", "SeriesInstanceUID", "SOPClassUID", "SOPInstanceUID", "Modality",
+                ])
+                study, series, sop = ds.StudyInstanceUID, ds.SeriesInstanceUID, ds.SOPInstanceUID
+                sop_class = UID(ds.SOPClassUID)
+                matches = (
+                    all(uid.is_valid for uid in (study, series, sop, sop_class))
+                    and ds.file_meta.MediaStorageSOPInstanceUID == sop
+                    and ds.file_meta.MediaStorageSOPClassUID == sop_class
+                    and ds.Modality == storage
+                    and sop_class.keyword.endswith("SRStorage" if storage == "SR" else "SegmentationStorage")
+                    and study == request.study_instance_uid
+                    and request.series_instance_uid in (None, series)
+                    and request.sop_instance_uid in (None, sop)
+                )
+            except Exception:
+                raise HTTPException(422, "Unable to read a derived DICOM instance.") from None
+            finally:
+                stream.seek(0)
+            if not matches or sop in objects:
+                raise HTTPException(422, "Derived DICOM identity, study or storage type mismatch.")
+            objects[sop] = DerivedDicomObject(
+                object_type=storage.lower(), storage_class=storage, study_instance_uid=study,
+                series_instance_uid=series, sop_instance_uid=sop, content_type=request.content_type,
+                payload_ref=self._build_public_instance_ref(study, series, sop),
+                metadata={**request.metadata, "stowFileIndex": index, "sopClassUID": sop_class},
+            )
+        return objects
 
     async def store_uploaded_instances(
-        self,
-        request: DerivedResultStowRequest,
-        files: list[UploadedDicomPart],
-    ) -> StoreResult:
-        warnings: list[str] = []
+        self, request: DerivedResultStowRequest, files: list[BinaryIO],
+    ) -> tuple[list[DerivedDicomObject], list[str]]:
         if not self._settings.orthanc_base_url:
-            warnings.append("Orthanc DICOMweb endpoint is not configured; results were staged logically only.")
-            return StoreResult(
-                stored=[
-                    self._build_public_instance_ref(
-                        request.study_instance_uid,
-                        request.series_instance_uid,
-                        request.sop_instance_uid or f"unconfigured-{index}",
-                    )
-                    for index, _ in enumerate(files, start=1)
-                ],
-                warnings=warnings,
-            )
-
+            raise HTTPException(503, "DICOMweb storage is not configured.")
+        objects = await asyncio.to_thread(self._inspect_instances, request, files)
         content_type = normalize_dicom_stow_content_type(request.content_type)
         boundary = f"radsysx-{uuid4().hex}"
         headers = {
-            "Content-Type": f'multipart/related; type="{content_type}"; boundary={boundary}'
+            "Content-Type": f'multipart/related; type="{content_type}"; boundary={boundary}',
+            "Accept": "application/dicom+json",
         }
-        content = self._build_multipart_related_stream(boundary, files, content_type)
-
-        async with self._client() as client:
-            response = await client.post("/studies", headers=headers, content=content)
-            response.raise_for_status()
-            payload = response.json() if response.content else {}
-
-        stored = self._stored_refs_from_stow_response(payload, request, len(files))
-        if not stored:
-            stored = [
-                self._build_public_instance_ref(
-                    request.study_instance_uid,
-                    request.series_instance_uid,
-                    request.sop_instance_uid or f"stored-{index}",
+        try:
+            async with self._client() as client:
+                response = await client.post(
+                    f"/studies/{request.study_instance_uid}", headers=headers,
+                    content=self._build_multipart_related_stream(boundary, files, content_type),
                 )
-                for index, _ in enumerate(files, start=1)
-            ]
-        return StoreResult(stored=stored, warnings=warnings)
+                response.raise_for_status()
+                payload = response.json()
+            # STOW may reorder instances or accept only part of a batch.
+            failed = {
+                self._tag_value(item, "00081155")
+                for item in payload.get("00081198", {}).get("Value", [])
+            }
+            confirmed = {}
+            for item in payload.get("00081199", {}).get("Value", []):
+                sop = self._tag_value(item, "00081155")
+                if sop not in objects or sop in failed:
+                    continue
+                if self._tag_value(item, "00081150") == objects[sop].metadata["sopClassUID"]:
+                    confirmed[sop] = item
+            if not confirmed:
+                raise ValueError
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+            raise HTTPException(502, "Archive did not confirm storage. Verify the archive before retrying.") from None
+        warnings = []
+        if len(confirmed) != len(objects):
+            warnings.append(f"Archive confirmed {len(confirmed)} of {len(objects)} instances. Verify remaining instances.")
+        if any("00081196" in item for item in confirmed.values()) or (response.status_code == 202 and not warnings):
+            warnings.append("Archive returned a storage warning. Verify the stored instances.")
+        return [obj for sop, obj in objects.items() if sop in confirmed], warnings
 
     def _client(self) -> httpx.AsyncClient:
         auth = None
@@ -229,20 +245,9 @@ class OrthancDICOMwebAdapter:
 
     @staticmethod
     def _tag_value(item: dict[str, Any], tag: str, default: Any = None) -> Any:
-        value = item.get(tag, {}).get("Value", [default])
-        if not value:
-            return default
-        first = value[0]
-        if isinstance(first, list) and first:
-            return first[0]
-        return first
-
-    @staticmethod
-    def _rewind(stream: BinaryIO) -> None:
-        try:
-            stream.seek(0)
-        except (AttributeError, OSError):
-            return
+        field = item.get(tag) if isinstance(item, dict) else None
+        values = field.get("Value") if isinstance(field, dict) else None
+        return values[0] if isinstance(values, list) and values else default
 
     async def _stream_file(
         self,
@@ -259,78 +264,19 @@ class OrthancDICOMwebAdapter:
     async def _build_multipart_related_stream(
         self,
         boundary: str,
-        files: list[UploadedDicomPart],
+        files: list[BinaryIO],
         content_type: str,
     ) -> AsyncIterator[bytes]:
-        for file in files:
-            self._rewind(file.stream)
+        for stream in files:
             yield (
                 f"--{boundary}\r\n"
                 f"Content-Type: {content_type}\r\n\r\n"
             ).encode("utf-8")
-            async for chunk in self._stream_file(file.stream):
+            async for chunk in self._stream_file(stream):
                 yield chunk
             yield b"\r\n"
         yield f"--{boundary}--\r\n".encode("utf-8")
 
-    def _build_public_instance_ref(
-        self,
-        study_uid: str,
-        series_uid: str | None,
-        sop_uid: str,
-    ) -> str:
+    def _build_public_instance_ref(self, study_uid: str, series_uid: str, sop_uid: str) -> str:
         root = self._settings.dicomweb_wado_root or "/dicom-web"
-        if series_uid:
-            return f"{root}/studies/{study_uid}/series/{series_uid}/instances/{sop_uid}"
-        return f"{root}/studies/{study_uid}/instances/{sop_uid}"
-
-    def _stored_refs_from_stow_response(
-        self,
-        payload: dict[str, Any],
-        request: DerivedResultStowRequest,
-        file_count: int,
-    ) -> list[str]:
-        sequence = payload.get("00081199", {}).get("Value", [])
-        stored: list[str] = []
-        for item in sequence:
-            sop_uid = self._tag_value(item, "00081155")
-            if not sop_uid:
-                continue
-            stored.append(
-                self._build_public_instance_ref(
-                    request.study_instance_uid,
-                    request.series_instance_uid,
-                    sop_uid,
-                )
-            )
-
-        if stored or file_count == 0:
-            return stored
-
-        fallback_sop = request.sop_instance_uid
-        if fallback_sop:
-            return [
-                self._build_public_instance_ref(
-                    request.study_instance_uid,
-                    request.series_instance_uid,
-                    fallback_sop,
-                )
-            ]
-        return []
-
-    @staticmethod
-    def _build_multipart_related(
-        boundary: str,
-        files: list[tuple[str, bytes]],
-        content_type: str,
-    ) -> bytes:
-        parts: list[bytes] = []
-        delimiter = f"--{boundary}\r\n".encode("ascii")
-        closing = f"--{boundary}--\r\n".encode("ascii")
-        for _, payload in files:
-            parts.append(delimiter)
-            parts.append(f"Content-Type: {content_type}\r\n\r\n".encode("ascii"))
-            parts.append(payload)
-            parts.append(b"\r\n")
-        parts.append(closing)
-        return b"".join(parts)
+        return f"{root}/studies/{study_uid}/series/{series_uid}/instances/{sop_uid}"

@@ -524,6 +524,8 @@ export type AuditEvent = {
     | "OPEN_STUDY"
     | "VIEW_SERIES"
     | "CREATE_MEASUREMENT"
+    | "REGISTER_DERIVED"
+    | "STORE_SR"
     | "STORE_SEG"
     | "SAVE_REPORT"
     | "FINALIZE_REPORT"

@@ -52,19 +52,19 @@ These items are already part of the current post-Phase-4-polish baseline:
 
 - [ ] Wire standards-native SR export through the governed backend.
   - Connect OHIF measurement-tracking export to `POST /api/derived-results/stow`.
-  - Record persisted SR references back into study workspace state and audit history.
+  - [x] Record archive-confirmed SR references in study workspace state and audit history.
   - Confirm reload rehydrates tracked measurements from persisted SR objects.
 
 - [ ] Wire standards-native SEG export through the governed backend.
   - Connect OHIF segmentation export to `POST /api/derived-results/stow`.
-  - Record persisted SEG references back into study workspace state and audit history.
+  - [x] Record archive-confirmed SEG references in study workspace state and audit history.
   - Confirm reload rehydrates persisted segmentations correctly.
 
 - [ ] Tighten viewer/runtime smoke coverage.
   - Add focused checks for launch resolution, URL cleanup, report save/finalize, AI queueing, SR upload/export, SEG upload/export, and workspace refresh behavior.
   - Keep the tests aligned with the backend contracts instead of browser-local shortcuts.
 
-- [ ] Validate the local one-origin clinical stack end to end.
+- [x] Validate the local one-origin clinical stack end to end with synthetic data.
   - Run nginx + frontend + viewer + backend + Orthanc with explicit RadSysX credentials.
   - Prove the sequence: login -> worklist -> launch -> OHIF load -> report save/finalize -> AI queue -> SR persistence -> SEG persistence -> workspace refresh -> reload rehydration -> logout.
   - Capture any runtime gaps as explicit follow-up issues instead of leaving them implicit.
@@ -73,6 +73,13 @@ These items are already part of the current post-Phase-4-polish baseline:
   - Define the replacement path for seeded local personas.
   - Keep backend-issued actor identity authoritative until real identity is integrated.
   - Do not reintroduce browser-supplied actor identity fields into governed APIs.
+
+## Synthetic stack verification on 2026-12-16
+
+- An isolated Linux Compose project served nginx, Next.js, OHIF, FastAPI and Orthanc on a single origin. Both seeded studies passed the HTTP read checks in `backend/tests/compose_smoke.py`.
+- Hidden Electron exercised login, worklist, opaque launch, URL cleanup, nonblank OHIF rendering, report save and finalization, shadow queueing, SR and SEG **file uploads**, authenticated WADO retrieval and workspace refresh. The checks used synthetic data with no external browser traffic.
+- After recreating the containers with the same volumes, the final report, queued job, both SOP references and their corresponding audit actions persisted. Both instances remained retrievable until logout.
+- The synthetic DICOM fixtures exercise transport and identity. Native measurement or segmentation export, rehydration, full IOD conformance and clinical validation remain open.
 
 ## Suggested Execution Order
 

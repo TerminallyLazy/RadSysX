@@ -38,3 +38,18 @@ test("clinical failures never display raw responses or multipart input", async t
   await assert.rejects(api.getWorklist(), error => !error.message.includes("sensitive-input"));
   await assert.rejects(api.importLocalImaging([]), /smaller batch/);
 });
+
+test("derived uploads omit the local filename and go to the governed STOW endpoint", async t => {
+  const api = createClinicalApi({ baseUrl: "https://local.invalid" });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://local.invalid/api/derived-results/stow");
+    assert.equal(init.credentials, "include");
+    assert.equal(init.body.get("files").name, "derived.dcm");
+    return Response.json({ result: { stored: ["synthetic"], warnings: [] } });
+  });
+  const result = await api.storeDerivedResultsStow(
+    { studyInstanceUID: "1.2", objectType: "sr", storageClass: "SR" },
+    [new File(["DICM"], "private-name.dcm")],
+  );
+  assert.deepEqual(result.result.stored, ["synthetic"]);
+});

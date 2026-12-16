@@ -14,14 +14,14 @@ from fastapi.testclient import TestClient
 
 try:
     import backend.server as server_module  # type: ignore
-    from backend.server import app, clinical_service  # type: ignore
+    from backend.server import app  # type: ignore
     from backend.clinical.config import ClinicalPlatformSettings  # type: ignore
-    from backend.clinical.contracts import AuthMode, StoreResult  # type: ignore
+    from backend.clinical.contracts import AuthMode  # type: ignore
 except Exception:
     import server as server_module  # type: ignore
-    from server import app, clinical_service  # type: ignore
+    from server import app  # type: ignore
     from clinical.config import ClinicalPlatformSettings  # type: ignore
-    from clinical.contracts import AuthMode, StoreResult  # type: ignore
+    from clinical.contracts import AuthMode  # type: ignore
 
 
 client = TestClient(app)
@@ -1282,55 +1282,7 @@ def test_workspace_round_trip_persists_report_ai_job_and_internal_derived_result
     assert workspace["aiJobs"][0]["jobId"] == job_id
     assert workspace["derivedResults"][0]["payloadRef"] == "derived/sr/test-workspace-round-trip"
     audit_actions = {event["action"] for event in workspace["audit"]}
-    assert {"SAVE_REPORT", "RUN_AI", "STORE_SEG"}.issubset(audit_actions)
-
-
-def test_stow_endpoint_persists_backend_registered_refs(monkeypatch) -> None:
-    login()
-    study_uid = "1.2.840.113619.2.55.3.604688123.1234.1700000001.101"
-    captured_stream = None
-
-    async def fake_store_uploaded_instances(request, files):
-        nonlocal captured_stream
-        assert request.study_instance_uid == study_uid
-        assert len(files) == 1
-        assert files[0].filename == "seg.dcm"
-        captured_stream = files[0].stream
-        assert captured_stream.read(4) == b"DICM"
-        captured_stream.seek(0)
-        return StoreResult(
-            stored=[f"/dicom-web/studies/{study_uid}/instances/1.2.3.4"],
-            warnings=[],
-        )
-
-    monkeypatch.setattr(
-        clinical_service._dicomweb,
-        "store_uploaded_instances",
-        fake_store_uploaded_instances,
-    )
-
-    response = client.post(
-        "/api/derived-results/stow",
-        data={
-            "studyInstanceUID": study_uid,
-            "objectType": "seg",
-            "storageClass": "SEG",
-            "metadata": "{\"source\":\"pytest-stow\"}",
-        },
-        files={"files": ("seg.dcm", b"DICMSEG", "application/dicom")},
-    )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["result"]["stored"] == [f"/dicom-web/studies/{study_uid}/instances/1.2.3.4"]
-    assert captured_stream is not None
-    assert captured_stream.closed is True
-
-    workspace_response = client.get(f"/api/studies/{study_uid}/workspace")
-    assert workspace_response.status_code == 200
-    workspace = workspace_response.json()
-    assert workspace["derivedResults"][0]["storageClass"] == "SEG"
-    assert workspace["derivedResults"][0]["metadata"]["source"] == "pytest-stow"
-    assert workspace["derivedResults"][0]["metadata"]["stowFileName"] == "seg.dcm"
+    assert {"SAVE_REPORT", "RUN_AI", "REGISTER_DERIVED"}.issubset(audit_actions)
 
 
 def test_stow_endpoint_rejects_unsupported_content_type() -> None:

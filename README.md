@@ -56,11 +56,13 @@ Those capabilities remain part of RadSysX, but they are not the clinical source 
 7. OHIF binds to the returned runtime and same-origin DICOMweb roots
 8. `GET /api/studies/{studyUid}/workspace`
 9. Persist reports, AI jobs, derived results, and audit through backend contracts
+10. Persist uploaded derived DICOM through `POST /api/derived-results/stow`
 
 The local QA persona can read studies, reports and audit events. The two radiologist personas can also import studies, save reports, run AI and store derived results. Sign in again after upgrading to refresh the permissions in an older cookie. Seeded local login is for development.
 
 A launch belongs to its issuing user and role. If supplied, `requestedScopes` must include `study.read` and be a subset of the signed session permissions. Signatures, permissions and expiry are checked again at resolution. Reports stay attached to their original studies.
-10. Persist uploaded derived DICOM through `POST /api/derived-results/stow`
+
+Use `POST /api/derived-results` for reference registration only. It records `REGISTER_DERIVED` and does not upload bytes. For SR or SEG files, the backend validates the DICOM study, series, storage class and SOP instance before sending the files to the configured archive. The endpoint returns HTTP 503 if storage is unconfigured. Check `result.stored` and `result.warnings` for each batch. Only archive-confirmed instances appear as `STORE_SR` or `STORE_SEG` with retrievable WADO paths. If confirmation or local registration fails, check the archive before retrying.
 
 ## FHIR Viewer
 

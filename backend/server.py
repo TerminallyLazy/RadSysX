@@ -119,7 +119,6 @@ try:
     )
     from backend.clinical.dicomweb import (
         OrthancDICOMwebAdapter,
-        UploadedDicomPart,
         normalize_dicom_stow_content_type,
     )
     from backend.clinical.local_imaging import LocalImagingUploadPart
@@ -157,7 +156,6 @@ except ModuleNotFoundError:
     )
     from clinical.dicomweb import (
         OrthancDICOMwebAdapter,
-        UploadedDicomPart,
         normalize_dicom_stow_content_type,
     )
     from clinical.local_imaging import LocalImagingUploadPart
@@ -819,35 +817,31 @@ async def store_derived_results_stow(
     """Store PS3.10 DICOM instances through the backend STOW gateway."""
     actor = _require_session(http_request, "derived.write")
     try:
-        metadata_json = json.loads(metadata) if metadata else {}
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid metadata JSON: {exc.msg}") from exc
-    try:
-        normalized_content_type = normalize_dicom_stow_content_type(content_type)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            metadata_json = json.loads(metadata) if metadata else {}
+            if not isinstance(metadata_json, dict):
+                raise ValueError
+            json.dumps(metadata_json, allow_nan=False)
+        except (ValueError, RecursionError):
+            raise HTTPException(400, "Expected a JSON metadata object.") from None
+        try:
+            normalized_content_type = normalize_dicom_stow_content_type(content_type)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
 
-    payload = DerivedResultStowRequest(
-        study_instance_uid=study_instance_uid,
-        object_type=object_type,
-        storage_class=storage_class,
-        series_instance_uid=series_instance_uid,
-        sop_instance_uid=sop_instance_uid,
-        content_type=normalized_content_type,
-        metadata=metadata_json,
-        trace_id=trace_id,
-    )
-    file_payloads = [
-        UploadedDicomPart(
-            filename=upload.filename or "derived.dcm",
-            stream=upload.file,
+        payload = DerivedResultStowRequest(
+            study_instance_uid=study_instance_uid,
+            object_type=object_type,
+            storage_class=storage_class,
+            series_instance_uid=series_instance_uid,
+            sop_instance_uid=sop_instance_uid,
+            content_type=normalized_content_type,
+            metadata=metadata_json,
+            trace_id=trace_id,
         )
-        for upload in files
-    ]
-    try:
         return await clinical_service.store_uploaded_derived_results(
             payload,
-            files=file_payloads,
+            files=[upload.file for upload in files],
             actor=actor,
             source_ip=_client_ip(http_request),
         )

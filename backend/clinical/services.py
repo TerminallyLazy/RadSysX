@@ -5,11 +5,13 @@ import hashlib
 import hmac
 import json
 from datetime import timedelta
+from typing import BinaryIO
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.exc import SQLAlchemyError
 
 from .config import ClinicalPlatformSettings
 from .contracts import (
@@ -31,6 +33,7 @@ from .contracts import (
     ReportStatus,
     ResourceType,
     SessionClaims,
+    StoreResult,
     StudyWorkspace,
     ViewerFeatureFlags,
     ViewerRuntime,
@@ -40,7 +43,7 @@ from .contracts import (
     to_iso_z,
     utc_now,
 )
-from .dicomweb import DICOMwebAdapter, UploadedDicomPart
+from .dicomweb import DICOMwebAdapter
 from .local_imaging import LocalImagingImporter, LocalImagingUploadPart
 from .repositories import ClinicalRepository, ReportStudyConflict
 
@@ -284,68 +287,49 @@ class ClinicalPlatformService:
         actor: SessionClaims,
         source_ip: str,
     ) -> DerivedResultResponse:
-        result = await self._dicomweb.store_derived_objects(request.objects)
-        trace_id = request.trace_id or f"trace-{uuid4()}"
-
-        for stored_ref, object_ in zip(result.stored, request.objects):
-            self._repository.store_derived_result(object_, stored_ref)
-            self._repository.add_audit_event(
-                self._build_audit_event(
-                    actor_user_id=actor.username,
-                    actor_role=actor.primary_role,
-                    action=AuditAction.STORE_SEG,
-                    study_instance_uid=object_.study_instance_uid,
-                    resource_type=ResourceType.DERIVED_OBJECT,
-                    resource_id=stored_ref,
-                    trace_id=trace_id,
-                    source_ip=source_ip,
-                )
-            )
-
-        return DerivedResultResponse(result=result, trace_id=trace_id)
+        objects = [
+            obj if obj.payload_ref else obj.model_copy(update={"payload_ref": f"derived-{uuid4()}"})
+            for obj in request.objects
+        ]
+        warnings = ["Registered references only. No DICOM instances were uploaded."]
+        return await self._record_derived(objects, warnings, request.trace_id, actor, source_ip, staged=True)
 
     async def store_uploaded_derived_results(
-        self,
-        request: DerivedResultStowRequest,
-        files: list[UploadedDicomPart],
-        actor: SessionClaims,
-        source_ip: str,
+        self, request: DerivedResultStowRequest, files: list[BinaryIO],
+        actor: SessionClaims, source_ip: str,
     ) -> DerivedResultResponse:
         if not files:
-            raise HTTPException(status_code=400, detail="At least one DICOM instance is required.")
+            raise HTTPException(400, "At least one DICOM instance is required.")
+        if not await run_in_threadpool(self._repository.get_worklist_row, request.study_instance_uid):
+            raise HTTPException(404, "Study was not found on the worklist.")
+        objects, warnings = await self._dicomweb.store_uploaded_instances(request, files)
+        return await self._record_derived(objects, warnings, request.trace_id, actor, source_ip, staged=False)
 
-        object_template = request.model_dump(by_alias=False, exclude={"trace_id"})
-        result = await self._dicomweb.store_uploaded_instances(
-            request=request,
-            files=files,
-        )
-        trace_id = request.trace_id or f"trace-{uuid4()}"
-
-        for index, stored_ref in enumerate(result.stored, start=1):
-            payload = {
-                **object_template,
-                "payload_ref": stored_ref,
-                "metadata": {
-                    **request.metadata,
-                    "stowFileIndex": index,
-                    "stowFileName": files[index - 1].filename,
-                },
-            }
-            derived = DerivedDicomObject.model_validate(payload)
-            self._repository.store_derived_result(derived, stored_ref)
-            self._repository.add_audit_event(
-                self._build_audit_event(
-                    actor_user_id=actor.username,
-                    actor_role=actor.primary_role,
-                    action=AuditAction.STORE_SEG,
-                    study_instance_uid=request.study_instance_uid,
-                    resource_type=ResourceType.DERIVED_OBJECT,
-                    resource_id=stored_ref,
-                    trace_id=trace_id,
-                    source_ip=source_ip,
-                )
-            )
-
+    async def _record_derived(
+        self, objects: list[DerivedDicomObject], warnings: list[str], trace_id: str | None,
+        actor: SessionClaims, source_ip: str, *, staged: bool,
+    ) -> DerivedResultResponse:
+        trace_id = trace_id or f"trace-{uuid4()}"
+        events = []
+        for obj in objects:
+            action = AuditAction.STORE_SR if obj.storage_class == "SR" else AuditAction.STORE_SEG
+            events.append(self._build_audit_event(
+                actor_user_id=actor.username,
+                actor_role=actor.primary_role,
+                action=AuditAction.REGISTER_DERIVED if staged else action,
+                study_instance_uid=obj.study_instance_uid,
+                resource_type=ResourceType.DERIVED_OBJECT,
+                resource_id=obj.payload_ref,
+                trace_id=trace_id,
+                source_ip=source_ip,
+            ))
+        try:
+            await run_in_threadpool(self._repository.store_derived_results, objects, events)
+        except SQLAlchemyError:
+            if staged:
+                raise HTTPException(500, "Unable to register derived references.") from None
+            raise HTTPException(502, "Archive accepted data but registration failed. Verify before retrying.") from None
+        result = StoreResult(stored=[event.resource_id for event in events], warnings=warnings)
         return DerivedResultResponse(result=result, trace_id=trace_id)
 
     def list_audit_events(self, study_uid: str) -> AuditStudyResponse:

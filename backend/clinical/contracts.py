@@ -80,6 +80,8 @@ class AuditAction(str, Enum):
     OPEN_STUDY = "OPEN_STUDY"
     VIEW_SERIES = "VIEW_SERIES"
     CREATE_MEASUREMENT = "CREATE_MEASUREMENT"
+    REGISTER_DERIVED = "REGISTER_DERIVED"
+    STORE_SR = "STORE_SR"
     STORE_SEG = "STORE_SEG"
     SAVE_REPORT = "SAVE_REPORT"
     FINALIZE_REPORT = "FINALIZE_REPORT"
@@ -577,7 +579,7 @@ class DerivedResultRecord(ClinicalModel):
 
 
 class DerivedResultRequest(ClinicalModel):
-    objects: list[DerivedDicomObject]
+    objects: list[DerivedDicomObject] = Field(min_length=1)
     trace_id: str | None = None
 
 
