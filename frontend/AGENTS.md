@@ -18,6 +18,7 @@
 - `frontend/lib/api.ts` remains a legacy prototype convenience surface, not the authoritative clinical client.
 - Research-only upload/analyze flows must remain gated outside `pilot` and `clinical`.
 - `hooks/useAppState.ts` owns the legacy research selection and viewport readiness. Derive image IDs and the load signal from the selection, explicit load action and mounted viewports.
+- `proxy.ts` denies legacy `/uploads/` paths and guards BioMedParse rewrites at runtime. Exclude private research data from standalone output tracing.
 - The root app layout should stay light for clinical/desktop routes; do not wrap the clinical shell in unused research-era providers or dependencies that can break Electron/Next hydration.
 
 ## Work Guidance

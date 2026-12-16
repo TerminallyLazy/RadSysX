@@ -13,6 +13,7 @@ const nextConfig = {
   // The frontend imports sibling workspace packages (for example
   // `packages/clinical-web`), so tracing must use the monorepo root.
   outputFileTracingRoot: workspaceRoot,
+  outputFileTracingExcludes: { '/*': ['./.research-uploads/**', './public/uploads/**'] },
 
   // Let Next transpile ESM dependencies if needed (Cornerstone 3D is ESM)
   transpilePackages: [

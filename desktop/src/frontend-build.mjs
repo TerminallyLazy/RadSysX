@@ -13,7 +13,7 @@ export function frontendBuildFingerprint(workspaceRoot, env) {
   const sources = fs.globSync([
     "package-lock.json",
     "frontend/{app,components,hooks,lib,public,styles,types}/**/*",
-    "frontend/{package.json,tsconfig.json,empty-module.js,*.config.*}",
+    "frontend/{package.json,tsconfig.json,proxy.ts,empty-module.js,*.config.*}",
     "packages/clinical-web/{package.json,src/**/*}",
   ], { cwd: workspaceRoot, exclude: ["frontend/public/uploads/**"] });
   for (const name of sources.sort()) {

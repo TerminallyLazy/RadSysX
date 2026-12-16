@@ -241,6 +241,15 @@ Desktop-only knobs:
 
 Research-only integrations such as MCP/FHIR tools and BiomedParse still exist, but they do not define the clinical architecture.
 
+### Research imaging routes
+
+Use only synthetic or deidentified images approved for the selected service. These prototype routes are disabled in pilot and clinical modes. They do not authenticate clinical actors. Restrict the research server to a trusted local environment.
+
+- `POST /api/upload` accepts multipart `file` (up to 64 MiB), `seriesId`, `format` and optional JSON `metadata`. The response contains opaque `path` and `metadata` links for private downloads. Anyone with a link and access to the research server can read that artifact. Keep the links private. Files stay in `.research-uploads/` under the Next.js runtime working directory until removed or the build is replaced. Legacy `/uploads/` URLs are blocked. Existing files are left untouched.
+- `POST /api/analyze` accepts one file up to 16 MiB. DICOM returns local header information only. For a single PNG, JPEG or WebP, inspect the pixels for identifying content before explicitly setting the form field `shareSyntheticOrDeidentified=true`. With a server-only `GEMINI_API_KEY`, the route sends a resized, metadata-stripped PNG to `gemini-3.8-flash` and returns a structured research description. Re-encoding does not remove visible identifiers. This route uses a separate key from the desktop sidebar.
+- The BioMedParse research panel sends only the selected input to its configured endpoint. It offers PNG or NPZ results for download. It does not overlay a result on an unrelated study. See [the GPU guide](DEPLOY_GPU.md) for setup and limits.
+
+
 ## Host Assumptions
 
 The preferred development and validation host is now native Linux.

@@ -12,7 +12,7 @@
 
 - `clinical/client.ts` and `clinical/contracts.ts` are thin re-exports from `@radsysx/clinical-web`.
 - Shared clinical browser contracts belong in `packages/clinical-web`, not duplicated here.
-- `env.ts` owns frontend-facing mode helpers and research-only Gemini key access.
+- `env.ts` re-exports shared browser mode helpers. Keep `GEMINI_API_KEY` access inside the research-only analysis handler. `server/researchUpload.ts` bounds multipart parsing and `server/researchImage.ts` strips container metadata and validates structured Gemini output.
 - Research API helpers must not become governed clinical clients.
 - Local research selection inspects at most 64 KiB for DICOM metadata. Unknown fields stay absent. DICOMDIR is an index, not a slice. Revoke object URLs for failed, superseded or unmounted selections.
 - Only a research build may call BioMedParse. Send prompts in the multipart body to the selected endpoint. Do not replay an upload to another backend on failure. Only link generated, named NPZ artifacts under that same endpoint.

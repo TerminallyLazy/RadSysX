@@ -6,7 +6,7 @@
 
 ## Ownership
 
-- Owns `analyze/route.ts` and `upload/route.ts`.
+- Owns `analyze/route.ts`, `upload/route.ts` and `upload/[id]/route.ts`.
 
 ## Local Contracts
 
@@ -26,3 +26,9 @@
 - `npm run type-check --workspace frontend`
 
 ## Child DOX Index
+
+## Research HTTP boundaries
+
+- `POST /api/upload` accepts a single nonempty research file up to 64 MiB with a format, series ID and optional JSON metadata. Store only under private `.research-uploads/` with random server-generated IDs. Neither the source filename nor series ID determines the storage path. `GET /api/upload/[id]` and its metadata variant are mode-gated, private attachments. Do not copy or serve legacy public uploads.
+- `POST /api/analyze` accepts at most 16 MiB. DICOM receives a local header summary. For explicit Gemini sharing require `shareSyntheticOrDeidentified=true` and re-encode a single supported raster without metadata. Never upload DICOM bytes or save a temporary input. Never reflect provider details or private reasoning.
+- After a research frontend build, `npm run test:routes --workspace frontend` starts the standalone shell on disposable loopback ports. Verify legacy URL blocking and the upload and analysis gates in all three modes without external calls.

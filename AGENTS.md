@@ -138,7 +138,7 @@ Last updated: 2026-12-16
   - `frontend/components/core/CoreViewer.tsx`
   - `frontend/components/DicomViewer.tsx`
   - `frontend/app/api/analyze/route.ts`
-  - `frontend/app/api/upload/route.ts`
+  - `frontend/app/api/upload/route.ts` and `frontend/app/api/upload/[id]/route.ts` for private research files
   - `frontend/components/toolbars/RightPanel.tsx`
   - `backend/radsysx.py`
   - `backend/chat_interface.py`

@@ -18,13 +18,13 @@
     "analyze:bundle": "ANALYZE=true npm run build",
     "type-check": "tsc --noEmit",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "test:routes": "node --test tests/standalone.mjs"
   },
   "dependencies": {
     "@cornerstonejs/core": "^3.19.3",
     "@cornerstonejs/dicom-image-loader": "^3.19.3",
     "@cornerstonejs/tools": "^3.19.3",
-    "@google/generative-ai": "^0.21.0",
     "@icr/polyseg-wasm": "^0.4.0",
     "@prisma/client": "6.19.3",
     "@radix-ui/react-select": "^2.1.5",
@@ -45,6 +45,7 @@
     "react-draggable": "^5.0.0",
     "react-dropzone": "^14.3.5",
     "react-markdown": "^10.1.0",
+    "sharp": "0.35.6",
     "tailwind-merge": "^2.0.0",
     "tailwindcss-animate": "^1.0.7"
   },

@@ -4,6 +4,8 @@ dicom-test-files/*
 !dicom-test-files/AGENTS.md
 test-data/*
 frontend/node_modules/*
+.research-uploads/
+frontend/public/uploads/
 frontend/dist/*
 viewer/dist/*
 frontend/lib/api/.venv/*

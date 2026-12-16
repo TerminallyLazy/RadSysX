@@ -54,7 +54,7 @@ test("the desktop stamp tracks shell and shared sources without reading generate
   assert.equal(fingerprint({ RADSYSX_DESKTOP_PORT: "3400" }), original);
   assert.notEqual(fingerprint({ NEXT_PUBLIC_RADSYSX_APP_MODE: "clinical" }), original);
   assert.notEqual(fingerprint({ NEXT_PUBLIC_BP_API_BASE: "/different" }), original);
-  for (const name of ["frontend/app/worklist/page.tsx", "frontend/next.config.mjs", "frontend/public/logo.png", "packages/clinical-web/src/client.ts", "package-lock.json"]) {
+  for (const name of ["frontend/app/worklist/page.tsx", "frontend/next.config.mjs", "frontend/proxy.ts", "frontend/public/logo.png", "packages/clinical-web/src/client.ts", "package-lock.json"]) {
     write(name, "first");
     const first = fingerprint();
     assert.notEqual(first, original, name);

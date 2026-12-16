@@ -11,6 +11,8 @@ export interface ProcessedImage {
     seriesNumber?: string;
     instanceNumber?: string;
     dimensions?: { width: number; height: number };
+    bitsAllocated?: number;
+    bitsStored?: number;
   };
 }
 
@@ -31,7 +33,7 @@ async function fileFormat(file: File) {
   return name.match(/\.(png|jpe?g|bmp|gif|mp4|avi|mov|wmv)$/)?.[1];
 }
 
-async function readDicomMetadata(file: File): Promise<ProcessedImage['metadata']> {
+export async function readDicomMetadata(file: File): Promise<ProcessedImage['metadata']> {
   const bytes = new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer());
   try {
     const data = dicomParser.parseDicom(bytes, {
@@ -42,6 +44,8 @@ async function readDicomMetadata(file: File): Promise<ProcessedImage['metadata']
     const height = data.uint16('x00280010');
     return {
       modality: data.string('x00080060'),
+      bitsAllocated: data.uint16('x00280100'),
+      bitsStored: data.uint16('x00280101'),
       studyDate: data.string('x00080020'),
       seriesNumber: data.string('x00200011'),
       instanceNumber: data.string('x00200013'),

@@ -1,88 +1,45 @@
-import type { NextRequest } from 'next/server';
-import { NextResponse } from 'next/server';
-import { mkdir, writeFile } from 'fs/promises';
-import { join } from 'path';
-import { getAppMode, isExperimentalImagingEnabled } from '@/lib/env';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { forbidden, reply, researchFile, uploadRoot } from '@/lib/server/researchUpload';
 
-export async function POST(req: NextRequest) {
-  if (!isExperimentalImagingEnabled()) {
-    return NextResponse.json(
-      {
-        error: `The upload route is disabled in ${getAppMode()} mode. Route imaging ingest through the clinical archive gateway.`,
-      },
-      { status: 403 },
-    );
+export async function POST(request: Request) {
+  if (forbidden(request)) return reply({ error: 'Research uploads are disabled.' }, 403);
+  const input = await researchFile(request, 64 * 1024 * 1024);
+  if (input instanceof Response) return input;
+  const { file, form } = input;
+  const seriesId = form.get('seriesId');
+  const format = form.get('format');
+  const raw = form.get('metadata');
+  if (typeof seriesId !== 'string' || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/.test(seriesId) ||
+      typeof format !== 'string' || !/^[a-zA-Z0-9_.-]{1,32}$/.test(format) ||
+      (raw !== null && (typeof raw !== 'string' || raw.length > 65536))) {
+    return reply({ error: 'Invalid series, format or metadata.' }, 400);
   }
 
+  let metadata: unknown;
   try {
-    const formData = await req.formData();
-    const file = formData.get('file') as File;
-    const format = formData.get('format') as string;
-    const seriesId = formData.get('seriesId') as string;
-    const metadata = JSON.parse(formData.get('metadata') as string);
-
-    if (!file) {
-      return NextResponse.json(
-        { error: 'No file provided' },
-        { status: 400 }
-      );
-    }
-
-    // Create directories if they don't exist
-    const uploadDir = join(process.cwd(), 'public', 'uploads', seriesId);
-    await createDirIfNotExists(uploadDir);
-
-    // Generate a safe filename
-    const filename = generateSafeFilename(file.name);
-    const filePath = join(uploadDir, filename);
-
-    // Convert the file to a Buffer and save it
-    const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
-    await writeFile(filePath, buffer);
-
-    // Save metadata
-    const metadataPath = join(uploadDir, `${filename}.json`);
-    await writeFile(
-      metadataPath,
-      JSON.stringify({
-        format,
-        originalName: file.name,
-        size: file.size,
-        type: file.type,
-        metadata,
-        uploadedAt: new Date().toISOString()
-      }, null, 2)
-    );
-
-    return NextResponse.json({
-      success: true,
-      path: `/uploads/${seriesId}/${filename}`,
-      metadata: metadataPath
-    });
-  } catch (error) {
-    console.error('Upload error:', error);
-    return NextResponse.json(
-      { error: 'Failed to upload file' },
-      { status: 500 }
-    );
+    metadata = raw ? JSON.parse(raw) : null;
+  } catch {
+    return reply({ error: 'Invalid metadata JSON.' }, 400);
   }
-}
 
-async function createDirIfNotExists(dir: string) {
-  await mkdir(dir, { recursive: true });
+  const id = crypto.randomUUID();
+  const directory = join(uploadRoot, id);
+  try {
+    await mkdir(uploadRoot, { recursive: true, mode: 0o700 });
+    await mkdir(directory, { mode: 0o700 });
+    try {
+      await writeFile(join(directory, 'content'), file.stream(), { mode: 0o600, flag: 'wx' });
+      await writeFile(join(directory, 'metadata.json'), JSON.stringify({
+        seriesId, format, size: file.size, type: file.type, metadata, uploadedAt: new Date().toISOString(),
+      }), { mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true });
+      throw error;
+    }
+  } catch {
+    return reply({ error: 'Could not save the research upload.' }, 500);
+  }
+  const path = `/api/upload/${id}`;
+  return reply({ success: true, path, metadata: `${path}?metadata=1` });
 }
-
-function generateSafeFilename(originalName: string): string {
-  // Remove unsafe characters and spaces
-  const safeName = originalName
-    .toLowerCase()
-    .replace(/[^a-z0-9.-]/g, '_');
-  
-  // Add timestamp to ensure uniqueness
-  const timestamp = Date.now();
-  const ext = safeName.split('.').pop();
-  const base = safeName.slice(0, -(ext?.length ?? 0) - 1);
-  
-  return `${base}_${timestamp}.${ext}`;
-} 
