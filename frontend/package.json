@@ -16,7 +16,7 @@
     "analyze:unused": "tsr --project ./tsconfig.json 'app/**/*.{ts,tsx}' 'components/**/*.{ts,tsx}' 'lib/**/*.{ts,tsx}'",
     "cleanup:unused": "tsr --project ./tsconfig.json --recursive 'app/**/*.{ts,tsx}' 'components/**/*.{ts,tsx}' 'lib/**/*.{ts,tsx}'",
     "analyze:bundle": "ANALYZE=true npm run build",
-    "type-check": "tsc --noEmit",
+    "type-check": "next typegen && tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test:routes": "node --test tests/standalone.mjs"

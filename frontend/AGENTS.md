@@ -36,7 +36,7 @@
 
 - `npm test --workspace frontend` runs synthetic research regressions without live providers or devices.
 - `npm run lint --workspace frontend -- --max-warnings 0`
-- `npm run type-check --workspace frontend`
+- `npm run type-check --workspace frontend` generates Next.js types before invoking TypeScript. Keep the generated declarations ignored.
 - `npm run build --workspace frontend`
 
 ## Child DOX Index

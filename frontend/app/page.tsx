@@ -26,7 +26,7 @@ export default function Page() {
   const appMode = getPublicAppMode();
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(34,211,238,0.14),_transparent_38%),linear-gradient(180deg,_#020617,_#0f172a)] px-6 py-12 text-slate-100">
+    <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(34,211,238,0.14),_transparent_38%),linear-gradient(180deg,_#020617,_#0f172a)] px-6 py-12 text-slate-100">
       <div className="mx-auto max-w-5xl">
         <section className="rounded-[2rem] border border-cyan-400/20 bg-slate-950/70 p-8 shadow-2xl shadow-cyan-950/20 backdrop-blur">
           <div className="flex items-center gap-2 text-xs uppercase tracking-[0.28em] text-cyan-300/80">
@@ -65,6 +65,6 @@ export default function Page() {
           </div>
         </section>
       </div>
-    </main>
+    </div>
   );
 }

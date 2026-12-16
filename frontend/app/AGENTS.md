@@ -10,6 +10,7 @@
 
 ## Local Contracts
 
+- The shared layout supplies the document title and single main landmark, uses the local font stack and leaves vertical scrolling available on small displays.
 - `/login` establishes local seeded clinical sessions through the backend.
 - `/worklist` is the clinical launch surface and must create opaque imaging launch sessions through the backend.
 - `/worklist` may expose local imaging import and imported-study inspection/analysis controls when backend platform config enables them; native picker, browser input, drag-and-drop imports, ZIP archive submissions, asset summaries, technical analysis, NIFTI slice navigation including paired `.hdr/.img`, NRRD analysis, and preview thumbnails must go through the backend local imaging contract.
