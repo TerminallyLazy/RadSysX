@@ -44,6 +44,8 @@ The OHIF app also serves `/viewer/fhir-viewer` for FHIR R4 imaging discovery thr
 - Use Python `3.12` for `backend/requirements-ai.txt`, the desktop Gemini/OpenAI and deepagents runtime layered over clinical requirements. Keep the incompatible legacy `backend/requirements.txt` in a separate environment.
 - Python `3.13` is acceptable for the governed clinical bootstrap path only.
 
+On Linux, `./dev.sh` uses the activated backend environment or `.venv` and starts the API and Next.js shell on loopback. See [development servers](README.md#start-both-development-servers-on-linux).
+
 For a local clinical stack see the [one-origin instructions](README.md#run-the-local-one-origin-stack). Compose requires explicit Orthanc credentials and an independent signing secret. nginx serves the static viewer and checks study read permission before forwarding DICOMweb reads. The stack uses dedicated volumes and never the development SQLite file.
 
 ## Critical Rules

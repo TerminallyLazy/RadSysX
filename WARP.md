@@ -25,7 +25,7 @@ Do not treat them as equivalent.
 
 ## Commands
 
-Use Python `3.12` if you need both the governed clinical install and the broader research/backend install in one environment.
+Keep the desktop and research dependencies in separate Python 3.12 virtual environments. [Run both Linux development servers](README.md#start-both-development-servers-on-linux) with `./dev.sh` in the selected environment.
 
 ```bash
 python3 -m venv .venv

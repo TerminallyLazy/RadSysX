@@ -47,3 +47,13 @@
 ## Dependency security
 
 - Browser builds use native Web Crypto through imaging dependencies; do not restore the unused `crypto-browserify` polyfill and its elliptic dependency. Node-only crypto references in browser codecs remain disabled.
+
+- Keep Next.js security reminders enabled. Project-specific guidance lives here, with general framework rules disabled through `agentRules`. The installed Next CLI maintains the upgrade block below.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

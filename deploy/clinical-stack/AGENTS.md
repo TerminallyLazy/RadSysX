@@ -8,6 +8,7 @@
 
 ## Local contracts
 
+- Only the container network needs Uvicorn on all interfaces. Keep HTTP access logging off and service logs at warning level to avoid WebSocket session paths.
 - The public local origin is `http://localhost:3000`. Publish only the loopback gateway. nginx serves static OHIF at `/viewer/`, proxies `/api/` to FastAPI and sends shell routes to standalone Next.js. The viewer fallback must retain the origin, port and query.
 - Permit only authenticated GET/HEAD requests to the QIDO/WADO study, series and instance trees. Ask FastAPI to authorize `study.read` with the signed cookie. Strip browser credentials and inject Orthanc Basic auth only on the private upstream request. Disable gateway access logs and keep response caching off for clinical data. Browser writes must go through the clinical backend.
 - Supply Orthanc credentials and `RADSYSX_CLINICAL_API_SECRET` as runtime environment values. Render the internal auth include and Orthanc configuration on tmpfs with restricted permissions. Do not mount the checkout. Use separate named volumes for the clinical database and Orthanc archive. Back up existing data before an archive upgrade.

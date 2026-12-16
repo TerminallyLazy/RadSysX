@@ -61,6 +61,10 @@ npm run desktop:smoke:viewer-launch
 
 `npm run desktop:smoke:viewer-launch` imports synthetic local DICOM/DICOMDIR data through the hydrated worklist, opens the governed viewer, verifies opaque launch resolution and launch-token stripping, checks viewer-origin local DICOMweb/workspace access to the imported study, and asserts that OHIF paints a nonblank canvas for the synthetic DICOM. It proves viewer handoff, local DICOMweb binding, and a basic imported-DICOM render path without claiming full diagnostic pixel-rendering parity across real-world archives.
 
+## Linux development servers
+
+[Run the shell and FastAPI together](README.md#start-both-development-servers-on-linux) with `./dev.sh`. Activate the intended virtual environment first. The Linux launcher uses Bash and `setsid` from util-linux, serves only on loopback and stops the pair if either service exits. Use the desktop path above for a viewer.
+
 ## Optional research GPU service
 
 [Prepare and test BioMedParse](DEPLOY_GPU.md) on the local host or use the documented SSH tunnel to a private GPU host. Set `RADSYSX_APP_MODE=research` and `NEXT_PUBLIC_RADSYSX_APP_MODE=research` explicitly when developing research components. The default frontend proxy uses port 8000. To select a different research endpoint set `NEXT_PUBLIC_BP_API_BASE` to the trusted base URL ending in `/api/biomedparse/v1` before starting Next.js. The browser needs CORS permission for cross-origin requests.

@@ -462,6 +462,19 @@ python3.12 -m venv .venv-research
 .venv-research/bin/python -m pip check
 ```
 
+### Start both development servers on Linux
+
+Activate the environment for the backend you want. For the research tools, use:
+
+```bash
+. .venv-research/bin/activate
+RADSYSX_APP_MODE=research ./dev.sh
+```
+
+Open [the shell](http://localhost:3000). FastAPI listens on [port 8000](http://localhost:8000/docs). Both bind to IPv4 loopback. Use `./dev.sh frontend` or `./dev.sh backend` for one service. With no active virtual environment, the launcher uses `.venv`. It reads root `.env.local` as backend settings, keeps exported values authoritative and passes the normalized mode to Next.js by default. Keep provider credentials out of public settings. Ctrl+C or a service exit stops both process groups.
+
+This starts the shell and API only. Use Electron or Compose to open OHIF under the same origin.
+
 ### Run backend directly
 
 ```bash

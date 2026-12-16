@@ -30,6 +30,7 @@
 
 ## Work Guidance
 
+- Direct FastAPI startup listens on IPv4 loopback with HTTP access logging disabled and warning-level service logs. The Linux launcher uses python-dotenv from the clinical base to preflight the same settings as Uvicorn.
 - FastAPI lifespan recovers interrupted sessions and evidence reviews before research-only startup. Shutdown must run even on startup failure. Keep startup errors free of exception text.
 - Pass multipart file streams to the synchronous local importer in a worker. The clinical service registers all worklist rows and corresponding audit events in one transaction. Reject attempts to replace archive-sourced studies with local uploads.
 - Use async endpoints for I/O boundaries. Offload synchronous local import, volume and DICOM reads from the event loop. Guard all local DICOMweb reads with the signed session and `study.read`. Return 404 while local imaging is disabled.

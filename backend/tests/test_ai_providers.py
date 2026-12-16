@@ -168,8 +168,12 @@ def test_openai_tools_reuse_governed_idempotency_and_approval(selected):
 
 
 @pytest.mark.parametrize("provider_id", ["gemini", "openai"])
-def test_both_cloud_providers_disabled_in_clinical_mode(live, provider_id):
+def test_both_cloud_providers_disabled_in_clinical_mode(monkeypatch, provider_id):
+    for name in ("GEMINI", "OPENAI", "NVIDIA"):
+        monkeypatch.setenv(f"RADSYSX_{name}_API_KEY", "synthetic-operator-setting")
+    monkeypatch.setattr("backend.clinical.ai_config.Path.is_file", lambda path: pytest.fail("read operator file"))
     settings = AISettings("clinical")
+    assert not (settings.api_key or settings.openai_api_key or settings.nvidia_api_key)
     assert settings.readiness(provider_id)[0] == "disabled"
 
 

@@ -203,6 +203,7 @@ Last updated: 2026-12-16
 
 ## Commands
 
+- Linux development pair: `./dev.sh` uses the active virtual environment or `.venv`. Select `.venv-research` for the agent stack. Both servers bind to loopback. Parse `.env.local` as backend settings only, keep the frontend mode aligned, and stop both process groups on exit. Use Electron or Compose for OHIF.
 - Backend dev server: `. .venv/bin/activate && python3 backend/server.py`
 - Desktop bootstrap: `npm run desktop:bootstrap`
 - Desktop bootstrap check: `npm run desktop:bootstrap -- --check`

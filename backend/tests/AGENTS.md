@@ -20,6 +20,7 @@
 
 ## Work Guidance
 
+- Verify that clinical settings skip the operator AI file and provider credentials even if the Python environment includes all desktop dependencies.
 - Exercise the legacy supervisor in a fresh process without a provider key as well as a synthetic model environment. Neither path requires live connectivity.
 
 - Prefer focused tests near the contract being changed. For imports, verify bounded streaming, ZIP limits, rejected-file cleanup, registration and audit rollback, and preservation of existing studies and reports.

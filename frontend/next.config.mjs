@@ -8,6 +8,8 @@ const workspaceRoot = path.resolve(frontendRoot, '..');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Keep the repository's domain guidance. Next's security upgrade reminders stay enabled.
+  agentRules: false,
   // Use standalone output for better package handling
   output: 'standalone',
   // The frontend imports sibling workspace packages (for example

@@ -6,7 +6,7 @@
 
 ## Ownership
 
-- Owns `simple_server.py` and `test_client.py`.
+- Owns `simple_server.py`, `test_client.py` and `test_dev.py`. The latter runs `dev.sh` with isolated process fixtures on Linux to check environment handling and shutdown without binding ports.
 
 ## Local Contracts
 
@@ -19,6 +19,8 @@
 - Prefer moving enduring backend behavior tests into `backend/tests`.
 
 ## Verification
+
+- `python3 -m pytest -q tests/test_dev.py` with the clinical requirements.
 
 - `python3 tests/simple_server.py`
 - `python3 tests/test_client.py`

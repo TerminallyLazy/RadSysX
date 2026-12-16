@@ -4,6 +4,8 @@ from __future__ import annotations
 import importlib.metadata
 import os
 from pathlib import Path
+
+import dotenv
 from pydantic import SecretStr
 
 PROVIDER_PROFILES = {
@@ -27,29 +29,27 @@ class AISettings:
     def __init__(self, app_mode="pilot"):
         values = {}
         env_file = Path(__file__).resolve().parents[2] / ".env.ai"
-        if env_file.is_file():
-            try:
-                from dotenv import dotenv_values
-                values = {k: v for k, v in dotenv_values(env_file, interpolate=False).items() if v is not None}
-            except ImportError:
-                pass
+        allow_cloud = app_mode in {"research", "pilot"}
+        if allow_cloud and env_file.is_file():
+            values = {k: v for k, v in dotenv.dotenv_values(env_file, interpolate=False).items() if v is not None}
+
         def setting(name, default=""):
             return os.environ.get(name, values.get(name, default))
-        self.api_key = setting("RADSYSX_GEMINI_API_KEY")
-        self.openai_api_key = setting("RADSYSX_OPENAI_API_KEY")
-        self.nvidia_api_key = setting("RADSYSX_NVIDIA_API_KEY")
+
+        self.app_mode = app_mode
+        self.enabled = allow_cloud and setting("RADSYSX_AI_ENABLED", "true").lower() in {"1", "true", "yes"}
+        self.api_key = setting("RADSYSX_GEMINI_API_KEY") if self.enabled else ""
+        self.openai_api_key = setting("RADSYSX_OPENAI_API_KEY") if self.enabled else ""
+        self.nvidia_api_key = setting("RADSYSX_NVIDIA_API_KEY") if self.enabled else ""
         self.research_provider = setting("RADSYSX_RESEARCH_PROVIDER", "gemini")
         self.key_store_dir = setting("RADSYSX_AI_KEY_STORE_DIR")
         self.credential_errors = set()
         self.openai_voice = "marin"
         self.model = "gemini-3.8-live-extended-thinking"
         self.research_model = setting("RADSYSX_NIM_RESEARCH_MODEL") if self.research_provider == "nvidia_nim" else "gemini-3.8-flash"
-        self.enabled = setting("RADSYSX_AI_ENABLED", "true").lower() in {"1", "true", "yes"}
-        self.app_mode = app_mode
-        self.typesafe_api_key = SecretStr(setting("RADSYSX_TYPESAFE_AI_API_KEY")
-            if self.enabled and app_mode in {"research", "pilot"} else "")
+        self.typesafe_api_key = SecretStr(setting("RADSYSX_TYPESAFE_AI_API_KEY") if self.enabled else "")
         self.evidence_dir = setting("RADSYSX_AI_EVIDENCE_DIR")
-        self.codex_enabled = setting("RADSYSX_CODEX_ENABLED", "false").lower() in {"1", "true", "yes"}
+        self.codex_enabled = self.enabled and setting("RADSYSX_CODEX_ENABLED", "false").lower() in {"1", "true", "yes"}
         self.codex_ready = False
         self.voice = setting("RADSYSX_GEMINI_VOICE", "Puck")
 

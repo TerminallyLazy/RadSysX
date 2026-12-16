@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import dotenv
 import pytest
 
 
@@ -20,10 +21,6 @@ def pytest_configure(config):
     patch.setenv("RADSYSX_CLINICAL_DATABASE_URL", f"sqlite:///{(root / 'clinical.db').as_posix()}")
     patch.setenv("RADSYSX_LOCAL_IMAGING_STORAGE_DIR", str(root / "images"))
     patch.setenv("PYTHON_DOTENV_DISABLED", "1")
-    try:
-        import dotenv
-    except ImportError:
-        return  # The clinical-only environment does not install python-dotenv.
 
     operator_file = Path(__file__).resolve().parents[2] / ".env.ai"
     read_values = dotenv.dotenv_values

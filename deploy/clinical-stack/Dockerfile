@@ -8,7 +8,7 @@ COPY backend/__init__.py backend/server.py backend/biomedparse_demo.py backend/
 COPY backend/clinical/*.py backend/clinical/
 COPY backend/evidence_review/*.py backend/evidence_review/
 USER 10001:10001
-CMD ["python", "-m", "uvicorn", "backend.server:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+CMD ["python", "-m", "uvicorn", "backend.server:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--log-level", "warning"]
 
 FROM node:24-bookworm-slim AS workspace
 WORKDIR /app
