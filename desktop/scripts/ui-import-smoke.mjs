@@ -467,10 +467,17 @@ async function runUiImportSmoke(publicBaseUrl, debugPort) {
       await cdp.send("Network.enable");
     }
     await cdp.send('Page.enable');
-    cdp.on('Runtime.consoleAPICalled', params=>{const text=params.args?.[0]?.value;if(typeof text==='string'&&text.startsWith('study-phase:'))console.log(text);});
+    let rendererExceptions = 0, contextLosses = 0;
+    cdp.on('Runtime.consoleAPICalled', params => {
+      const text = params.args?.[0]?.value;
+      if (typeof text !== 'string') return;
+      if (text.startsWith('study-phase:')) console.log(text);
+      if (text.startsWith('CornerstoneRender: WebGL context lost')) contextLosses++;
+    });
     cdp.on("Inspector.detached", params => console.log('[smoke] inspector detached:', params.reason));
     cdp.on("Page.frameNavigated", params => { if (!params.frame.parentId) console.log('[smoke] main frame:', new URL(params.frame.url).pathname); });
     cdp.on("Runtime.exceptionThrown", (params) => {
+      rendererExceptions++;
       const details = params.exceptionDetails;
       const location = details?.url
         ? `${details.url}:${(details.lineNumber ?? 0) + 1}:${(details.columnNumber ?? 0) + 1}`
@@ -561,6 +568,9 @@ async function runUiImportSmoke(publicBaseUrl, debugPort) {
         await evaluateInRenderer(cdp, `setTimeout(() => document.querySelector('a[aria-label="RadSysX home"]').click(), 50); true`);
         await waitForRendererCondition(cdp, `location.pathname === '/viewer/local' && !!document.querySelector('input[type="file"]')`, "logo returns to local loader");
         studyExploration.logoReturnsHome = true;
+        if (rendererExceptions || contextLosses) {
+          throw new Error(`Study exploration had ${rendererExceptions} renderer exceptions and ${contextLosses} WebGL context losses.`);
+        }
       }
       return {
         ok: true,

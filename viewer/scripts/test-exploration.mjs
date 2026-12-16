@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildManifest, SeriesRegistry } from '../.cache/live-runtime/series.js';
+import { buildManifest, CornerstoneSeriesRenderer, SeriesRegistry } from '../.cache/live-runtime/series.js';
 import { ObservationService } from '../.cache/live-runtime/observations.js';
 
 const frames = (count=34) => Array.from({length:count},(_,index)=>({imageId:`wadouri:PRIVATE_PATH?frame=${index}`,index,rows:64,columns:64,position:[0,0,index],spacing:[0.7,1.2],timeIndex:Math.floor(index/17),sliceIndex:index%17}));
@@ -11,6 +11,27 @@ function adapter() {
     change:()=>{data=[...data].reverse().map((f,index)=>({...f,index}));}, other:()=>{active={studyId:'study-2',seriesIds:['series-2']};},
     presentation:()=>({windowWidth:400,windowCenter:40})};
 }
+test('one offscreen viewport uses a single context and releases partial setup', () => {
+  let destroyed = 0, removed = 0, fail = false;
+  const document = {
+    body: { append() {} },
+    createElement: () => ({ style: {}, setAttribute() {}, remove() { removed++; } }),
+  };
+  class TiledRenderingEngine {
+    enableElement() { if (fail) throw new Error('fixture'); }
+    getViewport() { return {}; }
+    destroy() { destroyed++; }
+  }
+  const cornerstone = { TiledRenderingEngine, Enums: { ViewportType: { STACK: 'stack' } } };
+  const renderer = new CornerstoneSeriesRenderer(cornerstone, document);
+  renderer.dispose();
+  renderer.dispose();
+  fail = true;
+  assert.throws(() => new CornerstoneSeriesRenderer(cornerstone, document), /unavailable/);
+  assert.equal(destroyed, 2);
+  assert.equal(removed, 2);
+});
+
 test('complete manifest retains display ordering and temporal frames without private IDs',async()=>{
   const a=await buildManifest('study-1','series-1',frames());
   assert.equal(a.frameCount,34); assert.equal(a.frames[33].index,33); assert.equal(a.frames[33].timeIndex,1);

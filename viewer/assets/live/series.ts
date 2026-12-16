@@ -106,16 +106,21 @@ export class CornerstoneSeriesRenderer implements SeriesRenderer {
   private requested: Presentation = {};
   private dimensions = { rows: 0, columns: 0 };
   constructor(private cornerstone: Native, private document: Document) {
-    if (!cornerstone.RenderingEngine || !cornerstone.Enums?.ViewportType?.STACK) throw new Error('Native image rendering is unavailable.');
+    if (!cornerstone.TiledRenderingEngine || !cornerstone.Enums?.ViewportType?.STACK) throw new Error('Native image rendering is unavailable.');
     this.element = document.createElement('div');
     Object.assign(this.element.style, { position: 'fixed', left: '-10000px', top: '0', width: '1024px', height: '1024px', visibility: 'hidden', pointerEvents: 'none' });
     this.element.setAttribute('aria-hidden', 'true'); document.body.append(this.element);
     const id = `radsysx-observation-${crypto.randomUUID()}`;
+    let engine: Native | undefined;
     try {
-      this.engine = new cornerstone.RenderingEngine(id);
+      // One offscreen viewport needs one WebGL context. A second full pool can evict visible OHIF contexts.
+      this.engine = engine = new cornerstone.TiledRenderingEngine(id);
       this.engine.enableElement({ viewportId: id, type: cornerstone.Enums.ViewportType.STACK, element: this.element, defaultOptions: { background: [0, 0, 0] } });
       this.viewport = this.engine.getViewport(id);
-    } catch { this.element.remove(); throw new Error('Native image rendering is unavailable.'); }
+    } catch {
+      try { engine?.destroy(); } finally { this.element.remove(); }
+      throw new Error('Native image rendering is unavailable.');
+    }
   }
   async setFrame(imageId: string, presentation: Presentation, signal: AbortSignal): Promise<void> {
     alive(signal); if (this.disposed) throw new Error('Capture stopped.');
