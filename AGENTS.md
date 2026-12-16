@@ -1,6 +1,6 @@
 # RadSysX Agent Guidance
 
-Last updated: 2026-09-22
+Last updated: 2026-12-16
 
 ## Purpose
 
@@ -305,7 +305,7 @@ Last updated: 2026-09-22
 
 ## Security verification
 
-- CI installs and audits the layered AI requirements, runs clinical/security/Live/research and Jev service/route/provenance regressions and pip consistency checks, type-checks/builds the frontend and viewer, runs viewer/desktop protocol tests, and preserves existing CodeQL analysis. Do not dismiss alerts or suppress advisories to obtain a passing result. Hosted CI is distinct from locally run checks.
+- CI installs and audits the layered AI requirements, discovers all tests under `backend/tests` with NumPy and runs pip consistency checks, type-checks/builds the frontend and viewer, runs viewer/desktop protocol tests, and preserves existing CodeQL analysis. Do not dismiss alerts or suppress advisories to obtain a passing result. Hosted CI is distinct from locally run checks.
 - `npm audit` checks the RadSysX workspace; `npm run audit:ohif --workspace viewer` checks the pinned upstream build.
 
 ## Live assistant workflow

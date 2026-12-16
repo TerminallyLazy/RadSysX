@@ -454,6 +454,8 @@ python3 -m compileall backend/clinical backend/server.py backend/radsysx.py
 python3 -m pytest backend/tests/test_clinical_platform.py
 ```
 
+For the complete backend suite, use the Python 3.12 desktop environment with `backend/requirements-ai.txt` installed. Run `python3 -m pip install numpy` and `python3 -m pytest backend/tests -q`. This includes the research heatmap tests without needing a GPU or model weights.
+
 ### Frontend and viewer checks
 
 ```bash

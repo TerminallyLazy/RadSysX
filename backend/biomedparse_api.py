@@ -1,46 +1,22 @@
 import base64
 import io
-import json
 import os
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Literal, Optional
 
 import numpy as np
-import torch
-import torch.nn.functional as F
+import pydicom
 from fastapi import APIRouter, File, HTTPException, UploadFile, Query
 from pydantic import BaseModel, Field
-from typing import Literal
 from PIL import Image
 
-# Add BiomedParse-2 to sys.path
-import sys
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BP_ROOT = REPO_ROOT / "BiomedParse-2"
-if str(BP_ROOT) not in sys.path:
+if BP_ROOT.is_dir() and str(BP_ROOT) not in sys.path:
     sys.path.append(str(BP_ROOT))
-
-# 2D (v1-like) imports
-from modeling.BaseModel import BaseModel  # type: ignore
-from modeling import build_model  # type: ignore
-from utilities.distributed import init_distributed  # type: ignore
-from utilities.arguments import load_opt_from_config_files  # type: ignore
-from modeling.language.loss import vl_similarity  # type: ignore
-
-# 3D (v2) imports
-import hydra  # type: ignore
-from hydra import compose  # type: ignore
-from hydra.core.global_hydra import GlobalHydra  # type: ignore
-
-# Utilities
-import nibabel as nib  # type: ignore
-import pydicom  # type: ignore
-
-# BiomedParse v2 helpers
-from utils import process_input, process_output  # type: ignore
-
 
 router = APIRouter(prefix="/api/biomedparse/v1", tags=["biomedparse"])
 
@@ -51,7 +27,6 @@ MODEL_3D = None
 MODEL_3D_CFG = None
 
 TMP_DIR = REPO_ROOT / "backend" / "tmp" / "biomedparse"
-TMP_DIR.mkdir(parents=True, exist_ok=True)
 
 
 # ------------------------------
@@ -107,6 +82,8 @@ def _get_configured_slice_batch_size() -> Optional[int]:
 
 
 def _auto_slice_batch_size() -> int:
+    import torch
+
     if not torch.cuda.is_available():
         return 1
     try:
@@ -141,24 +118,33 @@ def _validate_heatmap_npz(npz_path: Path) -> None:
     if flag not in ("1", "true", "True", "TRUE"):
         return
     try:
-        data = np.load(str(npz_path))
-        if "prob" not in data:
-            raise ValueError("NPZ missing 'prob' key")
-        if data["prob"].dtype != np.uint8:
-            raise ValueError("Heatmap 'prob' must be uint8")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Heatmap artifact validation failed: {e}")
+        with np.load(npz_path, allow_pickle=False) as data:
+            if "prob" not in data.files:
+                raise HTTPException(status_code=500, detail="NPZ missing 'prob' key")
+            if data["prob"].dtype != np.uint8:
+                raise HTTPException(status_code=500, detail="Heatmap 'prob' must be uint8")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="Heatmap artifact validation failed") from None
+
 
 def _init_model_2d():
     global MODEL_2D
     if MODEL_2D is not None:
         return MODEL_2D
 
+    import torch
+    from modeling import build_model
+    from modeling.BaseModel import BaseModel as BiomedParseModel
+    from utilities.arguments import load_opt_from_config_files
+    from utilities.distributed import init_distributed
+
     opt = load_opt_from_config_files([str(BP_ROOT / "configs/biomedparse_inference.yaml")])
     opt = init_distributed(opt)
 
     pretrained_pth = "hf_hub:microsoft/BiomedParse"
-    model = BaseModel(opt, build_model(opt)).from_pretrained(pretrained_pth).eval()
+    model = BiomedParseModel(opt, build_model(opt)).from_pretrained(pretrained_pth).eval()
     if torch.cuda.is_available():
         model = model.cuda()
     MODEL_2D = model
@@ -170,10 +156,14 @@ def _init_model_3d():
     if MODEL_3D is not None:
         return MODEL_3D
 
+    import hydra
+    import torch
+    from hydra.core.global_hydra import GlobalHydra
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     GlobalHydra.instance().clear()
     hydra.initialize(config_path=str(BP_ROOT / "configs"), job_name="bp3d_server")
-    cfg = compose(config_name="biomedparse_3D")
+    cfg = hydra.compose(config_name="biomedparse_3D")
     MODEL_3D_CFG = cfg
     model = hydra.utils.instantiate(cfg, _convert_="object")
 
@@ -187,6 +177,7 @@ def _init_model_3d():
     model.load_pretrained(ckpt_path)
     model.to(device)
     model.eval()
+    TMP_DIR.mkdir(parents=True, exist_ok=True)
     MODEL_3D = model
     return MODEL_3D
 
@@ -230,9 +221,11 @@ def _png_base64_from_mask(mask: np.ndarray) -> str:
 
 
 def _infer_2d(contents: bytes, filename: str, prompts: List[str], return_heatmap: bool = False, threshold: float = 0.5) -> List[dict]:
-    model = _init_model_2d()
+    import torch
+    from modeling.language.loss import vl_similarity
+    from torchvision import transforms
 
-    from torchvision import transforms  # lazy import
+    model = _init_model_2d()
 
     t = [transforms.Resize((1024, 1024), interpolation=Image.BICUBIC)]
     transform = transforms.Compose(t)
@@ -270,7 +263,7 @@ def _infer_2d(contents: bytes, filename: str, prompts: List[str], return_heatmap
     selected_masks = pred_masks[matched_idx, :, :]  # [num_texts, H', W']
 
     # Upsample to original size and sigmoid
-    probs = F.interpolate(selected_masks[None, :], (height, width), mode='bilinear')[0].sigmoid().detach().cpu().numpy()
+    probs = torch.nn.functional.interpolate(selected_masks[None, :], (height, width), mode='bilinear')[0].sigmoid().detach().cpu().numpy()
     # probs shape: [num_texts, H, W]
 
     # Classification confidence: softmax over preds for each text
@@ -298,6 +291,10 @@ def _infer_2d(contents: bytes, filename: str, prompts: List[str], return_heatmap
 
 
 def _infer_3d_nifti(contents: bytes, prompts: List[str], threshold: float = 0.5, return_heatmap: bool = False, slice_batch_size: Optional[int] = None) -> List[dict]:
+    import nibabel as nib
+    import torch
+    from utils import process_input, process_output
+
     model = _init_model_3d()
     device = next(model.parameters()).device
 
@@ -328,7 +325,7 @@ def _infer_3d_nifti(contents: bytes, prompts: List[str], threshold: float = 0.5,
         object_existence = output["predictions"]["object_existence"]  # [N, D]
 
         # Resize to target 512x512 just like reference
-        mask_preds = F.interpolate(mask_preds, size=(512, 512), mode="bicubic", align_corners=False, antialias=True)
+        mask_preds = torch.nn.functional.interpolate(mask_preds, size=(512, 512), mode="bicubic", align_corners=False, antialias=True)
 
         # Apply thresholding using object existence (slice-wise NMS)
         # Implement a conservative post-process: sigmoid and mask by existence>threshold
@@ -407,8 +404,8 @@ async def predict_2d(
     try:
         results = _infer_2d(contents, file.filename, prompts, return_heatmap=return_heatmap, threshold=threshold)
         return {"status": "success", "results": results}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"2D inference failed: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=500, detail="2D inference failed") from None
 
 
 @router.post("/predict-3d-nifti", response_model=Predict3DResponse)
@@ -428,8 +425,8 @@ async def predict_3d_nifti(
     try:
         results = _infer_3d_nifti(contents, prompts, threshold=threshold, return_heatmap=return_heatmap, slice_batch_size=slice_batch_size)
         return {"status": "success", "results": results}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"3D NIfTI inference failed: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=500, detail="3D NIfTI inference failed") from None
 
 
 def _stack_dicom_series_from_dir(root_dir: Path) -> np.ndarray:
@@ -506,6 +503,9 @@ def _stack_dicom_series_from_dir(root_dir: Path) -> np.ndarray:
 
 
 def _infer_3d_dicom_zip(contents: bytes, prompts: List[str], threshold: float = 0.5, return_heatmap: bool = False, slice_batch_size: Optional[int] = None) -> List[dict]:
+    import torch
+    from utils import process_input, process_output
+
     model = _init_model_3d()
     device = next(model.parameters()).device
 
@@ -534,7 +534,7 @@ def _infer_3d_dicom_zip(contents: bytes, prompts: List[str], threshold: float = 
         mask_preds = output["predictions"]["pred_gmasks"]
         object_existence = output["predictions"]["object_existence"]
 
-        mask_preds = F.interpolate(mask_preds, size=(512, 512), mode="bicubic", align_corners=False, antialias=True)
+        mask_preds = torch.nn.functional.interpolate(mask_preds, size=(512, 512), mode="bicubic", align_corners=False, antialias=True)
         mask_probs = mask_preds.sigmoid()
         existence_probs = object_existence.sigmoid()
 
@@ -598,12 +598,16 @@ async def predict_3d_dicom(
     try:
         results = _infer_3d_dicom_zip(contents, prompts, threshold=threshold, return_heatmap=return_heatmap, slice_batch_size=slice_batch_size)
         return {"status": "success", "results": results}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"3D DICOM inference failed: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=500, detail="3D DICOM inference failed") from None
 
 
 @router.get("/health")
 async def health() -> dict:
+    try:
+        import torch
+    except ImportError:
+        raise HTTPException(status_code=503, detail="Inference runtime unavailable") from None
     gpu = torch.cuda.is_available()
     return {"status": "healthy", "gpu_available": gpu}
 
@@ -629,10 +633,10 @@ async def fetch_npz(name: str = Query(..., description="Filename under temp dir,
         raise HTTPException(status_code=404, detail="File not found")
 
     try:
-        data = np.load(str(npz_path))
-        if key not in data:
-            raise HTTPException(status_code=400, detail=f"Key '{key}' not in NPZ")
-        arr = data[key]
+        with np.load(npz_path, allow_pickle=False) as data:
+            if key not in data.files:
+                raise HTTPException(status_code=400, detail="Key not in NPZ")
+            arr = data[key]
         # ensure uint8 for compact transfer
         if arr.dtype != np.uint8:
             arr = np.clip(arr, 0, 255).astype(np.uint8)
@@ -645,6 +649,6 @@ async def fetch_npz(name: str = Query(..., description="Filename under temp dir,
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to read NPZ: {e}")
+    except Exception:
+        raise HTTPException(status_code=500, detail="Failed to read NPZ") from None
 

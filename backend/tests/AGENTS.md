@@ -22,7 +22,7 @@
 ## Verification
 
 - `python3 -m pytest backend/tests/test_clinical_platform.py`
-- `python3 -m pytest backend/tests`
+- CI runs `python3 -m pytest backend/tests -q` with the AI requirements and NumPy. Keep collection GPU-independent. `test_heatmap_validation.py` exercises the research router and synthetic NPZ files without model weights.
 
 ## Child DOX Index
 

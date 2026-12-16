@@ -28,7 +28,8 @@ npm run build
 npm run audit:ohif --workspace viewer
 npm run test:security --workspace viewer
 npm run test:fhir-bridge --workspace viewer
-python3 -m pytest backend/tests/test_security_regressions.py backend/tests/test_biomedparse_demo.py backend/tests/test_clinical_platform.py -q
+python3 -m pip install -r backend/requirements-ai.txt numpy
+python3 -m pytest backend/tests -q
 ```
 
 Research dependency verification resolves `backend/requirements.txt` with `uv pip compile --python 3.12`, then audits the complete resolved result with `pip-audit --no-deps --disable-pip`. Clinical requirements are audited separately. No audit severity is excluded.
